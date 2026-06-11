@@ -13,7 +13,9 @@ from data_manager import (
     init_data, save_record, get_data, detect_patterns,
     predict_next_cycle, generate_health_summary, filter_data,
     PHASE_OPTIONS, MOOD_OPTIONS, ENERGY_OPTIONS, APPETITE_OPTIONS,
-    get_season
+    SYMPTOM_OPTIONS, INTERVENTION_OPTIONS,
+    get_season, get_symptom_frequency, get_symptom_by_phase,
+    get_intervention_effectiveness, get_symptom_analysis, parse_list_field
 )
 
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
@@ -370,10 +372,59 @@ def create_prediction_card(predictions):
     return card
 
 
-def create_patterns_card(patterns):
+def create_patterns_card(patterns, symptom_analysis=None):
     pms_drop = f"{patterns['pms_mood_drop']} 分" if patterns['pms_mood_drop'] is not None else "暂无数据"
     ovulation_boost = f"+{patterns['ovulation_energy_boost']} 级" if patterns['ovulation_energy_boost'] is not None else "暂无数据"
     stress_impact = f"-{patterns['stress_impact']} 分" if patterns['stress_impact'] is not None else "暂无对比数据"
+
+    symptom_section = []
+    if symptom_analysis:
+        if symptom_analysis.get('most_common_symptom'):
+            symptom_section.append(html.Hr())
+            symptom_section.append(html.Div([
+                html.I(className="fas fa-procedures text-danger me-2"),
+                html.Strong("最常见症状:"),
+                html.Span(symptom_analysis['most_common_symptom'], className="ms-2 text-danger")
+            ], className="mb-2"))
+
+        if symptom_analysis.get('high_freq_symptom_phases'):
+            hfp = symptom_analysis['high_freq_symptom_phases']
+            if hfp:
+                top_hfp = hfp[0]
+                symptom_section.append(html.Div([
+                    html.I(className="fas fa-calendar-times text-warning me-2"),
+                    html.Strong("高频症状阶段:"),
+                    html.Span(
+                        f"{top_hfp['phase']}（{top_hfp['symptom']}，{int(top_hfp['frequency']*100)}%）",
+                        className="ms-2 text-warning"
+                    )
+                ], className="mb-2"))
+
+        if symptom_analysis.get('most_effective_intervention'):
+            mei = symptom_analysis['most_effective_intervention']
+            if mei:
+                improve_text = []
+                if mei[1].get('mood_improve') and mei[1]['mood_improve'] > 0:
+                    improve_text.append(f"情绪+{mei[1]['mood_improve']}")
+                if mei[1].get('energy_improve') and mei[1]['energy_improve'] > 0:
+                    improve_text.append(f"体力+{mei[1]['energy_improve']}")
+                improve_str = "、".join(improve_text) if improve_text else "有效"
+                symptom_section.append(html.Div([
+                    html.I(className="fas fa-hand-holding-medical text-success me-2"),
+                    html.Strong("最有效干预方式:"),
+                    html.Span(f"{mei[0]}（{improve_str}）", className="ms-2 text-success")
+                ], className="mb-2"))
+
+        if symptom_analysis.get('next_cycle_symptom_windows'):
+            windows = symptom_analysis['next_cycle_symptom_windows']
+            if windows:
+                symptom_section.append(html.Div([
+                    html.I(className="fas fa-eye text-info me-2"),
+                    html.Strong("下周期重点关注:"),
+                    html.Div([
+                        html.Div(w, className="ms-4 text-muted small") for w in windows
+                    ])
+                ]))
 
     card = dbc.Card([
         dbc.CardHeader(html.H5("个人规律识别", className="mb-0")),
@@ -407,11 +458,166 @@ def create_patterns_card(patterns):
                     html.Strong("压力对情绪影响:"),
                     html.Span(stress_impact, className="ms-2 text-danger")
                 ])
-            ])
+            ]),
+            html.Div(symptom_section) if symptom_section else None
         ])
     ], className="h-100")
 
     return card
+
+
+def create_symptom_frequency_chart(df):
+    symptom_freq = get_symptom_frequency(df)
+    if not symptom_freq:
+        fig = go.Figure()
+        fig.update_layout(
+            title=dict(text='症状频率排行', font=dict(size=16)),
+            height=350,
+            plot_bgcolor='white',
+            paper_bgcolor='white',
+            annotations=[dict(text='暂无症状数据', x=0.5, y=0.5, showarrow=False, font=dict(size=16, color='gray'))]
+        )
+        return fig
+
+    sorted_symptoms = sorted(symptom_freq.items(), key=lambda x: x[1], reverse=True)
+    symptoms = [x[0] for x in sorted_symptoms]
+    counts = [x[1] for x in sorted_symptoms]
+
+    colors = ['#E74C3C', '#F39C12', '#9B59B6', '#3498DB', '#27AE60', '#1ABC9C']
+    bar_colors = [colors[i % len(colors)] for i in range(len(symptoms))]
+
+    fig = go.Figure(data=[go.Bar(
+        x=symptoms,
+        y=counts,
+        marker_color=bar_colors,
+        text=counts,
+        textposition='auto',
+        hovertemplate='%{x}<br>出现次数: %{y}'
+    )])
+
+    fig.update_layout(
+        title=dict(text='症状频率排行', font=dict(size=16)),
+        xaxis=dict(title='症状类型', gridcolor='rgba(0,0,0,0.1)'),
+        yaxis=dict(title='出现次数', gridcolor='rgba(0,0,0,0.1)'),
+        height=350,
+        margin=dict(l=60, r=30, t=60, b=40),
+        plot_bgcolor='white',
+        paper_bgcolor='white'
+    )
+
+    return fig
+
+
+def create_symptom_phase_stacked_chart(df):
+    phase_symptom = get_symptom_by_phase(df)
+
+    phases = [p for p in PHASE_OPTIONS if p != '未知']
+    symptoms = SYMPTOM_OPTIONS
+
+    has_data = False
+    for p in phases:
+        for s in symptoms:
+            if phase_symptom.get(p, {}).get(s, 0) > 0:
+                has_data = True
+                break
+
+    if not has_data:
+        fig = go.Figure()
+        fig.update_layout(
+            title=dict(text='症状-周期阶段分布', font=dict(size=16)),
+            height=350,
+            plot_bgcolor='white',
+            paper_bgcolor='white',
+            annotations=[dict(text='暂无症状数据', x=0.5, y=0.5, showarrow=False, font=dict(size=16, color='gray'))]
+        )
+        return fig
+
+    colors = ['#E74C3C', '#F39C12', '#9B59B6', '#3498DB', '#27AE60', '#1ABC9C']
+
+    fig = go.Figure()
+    for idx, symptom in enumerate(symptoms):
+        counts = [phase_symptom.get(p, {}).get(symptom, 0) for p in phases]
+        fig.add_trace(go.Bar(
+            name=symptom,
+            x=phases,
+            y=counts,
+            marker_color=colors[idx % len(colors)],
+            hovertemplate=f'{symptom}<br>' + '阶段: %{x}<br>次数: %{y}'
+        ))
+
+    fig.update_layout(
+        title=dict(text='症状-周期阶段堆叠图', font=dict(size=16)),
+        xaxis=dict(title='周期阶段', gridcolor='rgba(0,0,0,0.1)'),
+        yaxis=dict(title='症状出现次数', gridcolor='rgba(0,0,0,0.1)'),
+        barmode='stack',
+        height=350,
+        legend=dict(orientation='h', yanchor='bottom', y=-0.25, xanchor='center', x=0.5),
+        margin=dict(l=60, r=30, t=60, b=100),
+        plot_bgcolor='white',
+        paper_bgcolor='white'
+    )
+
+    return fig
+
+
+def create_intervention_comparison_chart(df):
+    effectiveness = get_intervention_effectiveness(df)
+    if not effectiveness:
+        fig = go.Figure()
+        fig.update_layout(
+            title=dict(text='干预前后情绪/体力改善对比', font=dict(size=16)),
+            height=350,
+            plot_bgcolor='white',
+            paper_bgcolor='white',
+            annotations=[dict(text='暂无干预数据', x=0.5, y=0.5, showarrow=False, font=dict(size=16, color='gray'))]
+        )
+        return fig
+
+    interventions = list(effectiveness.keys())
+    mood_improve = [
+        effectiveness[i]['mood_improve'] if effectiveness[i].get('mood_improve') is not None else 0
+        for i in interventions
+    ]
+    energy_improve = [
+        effectiveness[i]['energy_improve'] if effectiveness[i].get('energy_improve') is not None else 0
+        for i in interventions
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        name='情绪改善',
+        x=interventions,
+        y=mood_improve,
+        marker_color='#E74C3C',
+        hovertemplate='%{x}<br>情绪改善: %{y:.2f}',
+        text=[f'{v:.2f}' if v != 0 else '' for v in mood_improve],
+        textposition='auto'
+    ))
+    fig.add_trace(go.Bar(
+        name='体力改善',
+        x=interventions,
+        y=energy_improve,
+        marker_color='#9B59B6',
+        hovertemplate='%{x}<br>体力改善: %{y:.2f}',
+        text=[f'{v:.2f}' if v != 0 else '' for v in energy_improve],
+        textposition='auto'
+    ))
+
+    fig.add_hline(y=0, line_dash="dash", line_color="gray", opacity=0.5)
+
+    fig.update_layout(
+        title=dict(text='干预前后情绪/体力改善对比图', font=dict(size=16)),
+        xaxis=dict(title='干预方式', gridcolor='rgba(0,0,0,0.1)'),
+        yaxis=dict(title='改善幅度（正值表示有效）', gridcolor='rgba(0,0,0,0.1)'),
+        barmode='group',
+        height=350,
+        legend=dict(orientation='h', yanchor='bottom', y=-0.2, xanchor='center', x=0.5),
+        margin=dict(l=60, r=30, t=60, b=80),
+        plot_bgcolor='white',
+        paper_bgcolor='white'
+    )
+
+    return fig
 
 
 sidebar = dbc.Col([
@@ -495,6 +701,28 @@ sidebar = dbc.Col([
                         value=[],
                         id='record-stress',
                         switch=True
+                    )
+                ], className="mb-3"),
+                html.Div([
+                    dbc.Label("症状标签（可多选）"),
+                    dbc.Checklist(
+                        options=[
+                            {"label": s, "value": s} for s in SYMPTOM_OPTIONS
+                        ],
+                        value=[],
+                        id='record-symptoms',
+                        className="ms-2"
+                    )
+                ], className="mb-3"),
+                html.Div([
+                    dbc.Label("干预方式（可多选）"),
+                    dbc.Checklist(
+                        options=[
+                            {"label": i, "value": i} for i in INTERVENTION_OPTIONS
+                        ],
+                        value=[],
+                        id='record-interventions',
+                        className="ms-2"
                     )
                 ], className="mb-4"),
                 dbc.Button(
@@ -598,6 +826,28 @@ main_content = dbc.Col([
 
     dbc.Row([
         dbc.Col([
+            html.H5("症状与干预关联分析", className="mb-3"),
+            html.Hr(),
+        ], width=12)
+    ]),
+
+    dbc.Row([
+        dbc.Col([
+            dcc.Graph(id='symptom-frequency-chart')
+        ], xs=12, lg=5),
+        dbc.Col([
+            dcc.Graph(id='symptom-phase-chart')
+        ], xs=12, lg=7)
+    ], className="mb-4"),
+
+    dbc.Row([
+        dbc.Col([
+            dcc.Graph(id='intervention-comparison-chart')
+        ], width=12)
+    ], className="mb-4"),
+
+    dbc.Row([
+        dbc.Col([
             html.Div(id='patterns-card')
         ], width=12)
     ])
@@ -647,6 +897,9 @@ def update_appetite_label(value):
     Output('risk-calendar', 'children'),
     Output('prediction-card', 'children'),
     Output('patterns-card', 'children'),
+    Output('symptom-frequency-chart', 'figure'),
+    Output('symptom-phase-chart', 'figure'),
+    Output('intervention-comparison-chart', 'figure'),
     Input('save-record-btn', 'n_clicks'),
     Input('filter-cycle-length', 'value'),
     Input('filter-season', 'value'),
@@ -658,10 +911,13 @@ def update_appetite_label(value):
     State('record-appetite', 'value'),
     State('record-sleep', 'value'),
     State('record-stress', 'value'),
+    State('record-symptoms', 'value'),
+    State('record-interventions', 'value'),
     prevent_initial_call=False
 )
 def update_dashboard(n_clicks, cycle_range, season, stress_filter,
-                     rec_date, rec_phase, rec_mood, rec_energy, rec_appetite, rec_sleep, rec_stress):
+                     rec_date, rec_phase, rec_mood, rec_energy, rec_appetite, rec_sleep, rec_stress,
+                     rec_symptoms, rec_interventions):
     ctx = dash.callback_context
     triggered = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
 
@@ -686,7 +942,9 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
             'appetite_label': APPETITE_OPTIONS[appetite_idx],
             'sleep_hours': rec_sleep,
             'stress_event': len(rec_stress) > 0,
-            'season': season_val
+            'season': season_val,
+            'symptoms': ','.join(rec_symptoms) if rec_symptoms else '',
+            'interventions': ','.join(rec_interventions) if rec_interventions else ''
         }
 
         save_record(record)
@@ -714,14 +972,20 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
     energy_fig = create_energy_chart(filtered_df)
     appetite_fig = create_appetite_heatmap(filtered_df)
 
+    symptom_freq_fig = create_symptom_frequency_chart(filtered_df)
+    symptom_phase_fig = create_symptom_phase_stacked_chart(filtered_df)
+    intervention_fig = create_intervention_comparison_chart(filtered_df)
+
     predictions = predict_next_cycle(df)
     patterns = detect_patterns(filtered_df)
+    symptom_analysis = get_symptom_analysis(filtered_df)
 
     calendar = create_risk_calendar(predictions)
     pred_card = create_prediction_card(predictions)
-    pattern_card = create_patterns_card(patterns)
+    pattern_card = create_patterns_card(patterns, symptom_analysis)
 
-    return status, mood_fig, energy_fig, appetite_fig, calendar, pred_card, pattern_card
+    return status, mood_fig, energy_fig, appetite_fig, calendar, pred_card, pattern_card, \
+        symptom_freq_fig, symptom_phase_fig, intervention_fig
 
 
 @callback(
@@ -749,6 +1013,45 @@ def export_data(export_summary, export_report):
 
 
 def generate_summary_text(summary):
+    symptom_analysis = summary.get('symptom_analysis', {})
+
+    symptoms_text = ""
+    if symptom_analysis.get('symptom_frequency'):
+        freq = symptom_analysis['symptom_frequency']
+        sorted_freq = sorted(freq.items(), key=lambda x: x[1], reverse=True)
+        symptoms_text = "\n".join([f"  {k}: {v} 次" for k, v in sorted_freq])
+
+    hfp_text = ""
+    if symptom_analysis.get('high_freq_symptom_phases'):
+        hfp = symptom_analysis['high_freq_symptom_phases']
+        hfp_text = "\n".join([
+            f"  {x['phase']} - {x['symptom']} (频率 {int(x['frequency']*100)}%, {x['count']}/{x['phase_days']}天)"
+            for x in hfp[:3]
+        ])
+
+    intervention_text = ""
+    if symptom_analysis.get('intervention_effectiveness'):
+        eff = symptom_analysis['intervention_effectiveness']
+        sorted_eff = sorted(eff.items(), key=lambda x: x[1]['overall_score'], reverse=True)
+        lines = []
+        for name, stats in sorted_eff:
+            mi = f"情绪+{stats['mood_improve']}" if stats.get('mood_improve', 0) and stats['mood_improve'] > 0 else "情绪无改善"
+            ei = f"体力+{stats['energy_improve']}" if stats.get('energy_improve', 0) and stats['energy_improve'] > 0 else "体力无改善"
+            lines.append(f"  {name}: 使用{stats['count']}次，{mi}，{ei}")
+        intervention_text = "\n".join(lines)
+
+    next_window_text = ""
+    if symptom_analysis.get('next_cycle_symptom_windows'):
+        next_window_text = "\n".join([f"  - {w}" for w in symptom_analysis['next_cycle_symptom_windows']])
+
+    most_effective_text = "暂无数据"
+    if symptom_analysis.get('most_effective_intervention'):
+        mei = symptom_analysis['most_effective_intervention']
+        mi = f"情绪+{mei[1]['mood_improve']}" if mei[1].get('mood_improve', 0) and mei[1]['mood_improve'] > 0 else ""
+        ei = f"体力+{mei[1]['energy_improve']}" if mei[1].get('energy_improve', 0) and mei[1]['energy_improve'] > 0 else ""
+        improve_str = "、".join([x for x in [mi, ei] if x]) or "有效"
+        most_effective_text = f"{mei[0]}（{improve_str}）"
+
     text = f"""个人健康摘要报告
 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
 
@@ -768,6 +1071,19 @@ def generate_summary_text(summary):
 排卵期精力提升: +{summary['patterns']['ovulation_energy_boost']} 级
 压力对情绪影响: -{summary['patterns']['stress_impact']} 分
 
+最常见症状: {symptom_analysis.get('most_common_symptom', '暂无数据')}
+高频症状阶段:
+{hfp_text if hfp_text else '  暂无数据'}
+最有效干预方式: {most_effective_text}
+下周期重点关注症状窗口:
+{next_window_text if next_window_text else '  暂无数据'}
+
+=== 症状频率统计 ===
+{symptoms_text if symptoms_text else '  暂无症状记录'}
+
+=== 干预效果评估 ===
+{intervention_text if intervention_text else '  暂无干预记录'}
+
 === 周期预测 ===
 平均周期长度: {summary['predictions']['avg_cycle_length']} 天
 下次经期: {summary['predictions']['next_period_start']} ~ {summary['predictions']['next_period_end']}
@@ -779,6 +1095,8 @@ def generate_summary_text(summary):
 2. 排卵期精力充沛，适合安排重要工作和活动
 3. 压力事件对情绪影响显著，建议学习压力管理技巧
 4. 保持规律作息，维持充足睡眠
+5. 针对高频症状，可提前准备对应干预方式
+6. 持续记录症状和干预方式，优化个人健康管理方案
 """
     return text
 
@@ -790,6 +1108,14 @@ def generate_report_text(df, summary):
         'sleep_hours': ['mean', 'std'],
         'appetite': ['mean', 'std']
     }).round(2)
+
+    symptom_analysis = summary.get('symptom_analysis', {})
+
+    symptom_freq = get_symptom_frequency(df)
+    sorted_symptoms = sorted(symptom_freq.items(), key=lambda x: x[1], reverse=True) if symptom_freq else []
+
+    phase_symptom = get_symptom_by_phase(df)
+    effectiveness = get_intervention_effectiveness(df)
 
     text = f"""月经周期与情绪波动详细报告
 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
@@ -828,6 +1154,67 @@ def generate_report_text(df, summary):
 压力日平均情绪: {df[df['stress_event'] == True]['mood_score'].mean():.2f}
 无压力日平均情绪: {df[df['stress_event'] == False]['mood_score'].mean():.2f}
 
+=== 症状频率统计 ===
+"""
+    if sorted_symptoms:
+        for name, count in sorted_symptoms:
+            pct = round(count / len(df) * 100, 1)
+            text += f"{name}: {count} 次 ({pct}% 的天数)\n"
+    else:
+        text += "暂无症状记录\n"
+
+    text += f"""
+=== 症状-周期阶段分布 ===
+"""
+    phases = [p for p in PHASE_OPTIONS if p != '未知']
+    for phase in phases:
+        phase_data = phase_symptom.get(phase, {})
+        phase_df = df[df['phase'] == phase]
+        phase_days = len(phase_df)
+        if phase_days == 0:
+            continue
+        phase_symptoms = [(k, v) for k, v in phase_data.items() if v > 0]
+        if phase_symptoms:
+            text += f"\n--- {phase} (共{phase_days}天) ---\n"
+            for name, count in sorted(phase_symptoms, key=lambda x: x[1], reverse=True):
+                pct = round(count / phase_days * 100, 1)
+                text += f"  {name}: {count}次 ({pct}%)\n"
+
+    text += f"""
+=== 干预效果评估 ===
+"""
+    if effectiveness:
+        sorted_eff = sorted(effectiveness.items(), key=lambda x: x[1]['overall_score'], reverse=True)
+        for name, stats in sorted_eff:
+            mi = f"+{stats['mood_improve']}" if stats.get('mood_improve') is not None and stats['mood_improve'] > 0 else (f"{stats['mood_improve']}" if stats.get('mood_improve') is not None else "N/A")
+            ei = f"+{stats['energy_improve']}" if stats.get('energy_improve') is not None and stats['energy_improve'] > 0 else (f"{stats['energy_improve']}" if stats.get('energy_improve') is not None else "N/A")
+            text += f"{name}: 使用{stats['count']}次，情绪改善{mi}，体力改善{ei}\n"
+    else:
+        text += "暂无干预记录\n"
+
+    text += f"""
+=== 个人规律识别（症状与干预） ===
+最常见症状: {symptom_analysis.get('most_common_symptom', '暂无数据')}
+"""
+
+    if symptom_analysis.get('high_freq_symptom_phases'):
+        text += "高频症状阶段:\n"
+        for hfp in symptom_analysis['high_freq_symptom_phases'][:3]:
+            text += f"  {hfp['phase']} - {hfp['symptom']} (频率{int(hfp['frequency']*100)}%)\n"
+
+    if symptom_analysis.get('most_effective_intervention'):
+        mei = symptom_analysis['most_effective_intervention']
+        mi = f"情绪+{mei[1]['mood_improve']}" if mei[1].get('mood_improve') and mei[1]['mood_improve'] > 0 else ""
+        ei = f"体力+{mei[1]['energy_improve']}" if mei[1].get('energy_improve') and mei[1]['energy_improve'] > 0 else ""
+        improve_str = "、".join([x for x in [mi, ei] if x]) or "有效"
+        text += f"最有效干预方式: {mei[0]} ({improve_str})\n"
+
+    if symptom_analysis.get('next_cycle_symptom_windows'):
+        text += "下周期重点关注症状窗口:\n"
+        for w in symptom_analysis['next_cycle_symptom_windows']:
+            text += f"  - {w}\n"
+
+    text += f"""
 === 周期预测 ===
 平均周期长度: {summary['predictions']['avg_cycle_length']} 天
 下次经期: {summary['predictions']['next_period_start']} ~ {summary['predictions']['next_period_end']}
@@ -840,6 +1227,8 @@ def generate_report_text(df, summary):
 3. 压力事件对情绪影响显著，建议学习冥想、深呼吸等压力管理技巧
 4. 保持规律作息，每晚7-8小时睡眠有助于情绪稳定
 5. 记录饮食与运动，进一步探索生活方式对周期的影响
+6. 针对高频症状阶段，提前准备对应干预方式
+7. 优先使用评估效果较好的干预方式，持续优化个人健康方案
 """
     return text
 

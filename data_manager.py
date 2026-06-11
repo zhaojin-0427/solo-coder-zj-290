@@ -39,6 +39,24 @@ APPETITE_OPTIONS = [
     '极佳'
 ]
 
+SYMPTOM_OPTIONS = [
+    '腹痛',
+    '头痛',
+    '乳房胀痛',
+    '焦虑',
+    '失眠',
+    '腰酸'
+]
+
+INTERVENTION_OPTIONS = [
+    '热敷',
+    '运动',
+    '止痛药',
+    '冥想',
+    '早睡',
+    '饮食调整'
+]
+
 
 def init_data():
     if not os.path.exists(DATA_FILE):
@@ -77,36 +95,52 @@ def generate_mock_data():
             energy_mod = -1.2
             appetite_mod = 0.3
             sleep_mod = 0.5
+            phase_symptoms = ['腹痛', '腰酸']
+            phase_interventions = ['热敷', '止痛药']
         elif cycle_day <= ovulation_day - 2:
             current_phase = '卵泡期'
             mood_mod = 0.5
             energy_mod = 0.5
             appetite_mod = 0
             sleep_mod = -0.2
+            phase_symptoms = []
+            phase_interventions = ['运动']
         elif cycle_day <= ovulation_day + 2:
             current_phase = '排卵期'
             mood_mod = 1.2
             energy_mod = 1.5
             appetite_mod = -0.3
             sleep_mod = -0.5
+            phase_symptoms = ['乳房胀痛']
+            phase_interventions = []
         elif cycle_day <= cycle_length - 7:
             current_phase = '黄体期'
             mood_mod = 0.3
             energy_mod = 0.2
             appetite_mod = 0.5
             sleep_mod = 0.1
+            phase_symptoms = []
+            phase_interventions = ['饮食调整']
         else:
             current_phase = '经前期'
             mood_mod = -1.8
             energy_mod = -1.0
             appetite_mod = 1.2
             sleep_mod = 0.8
+            phase_symptoms = ['头痛', '焦虑', '失眠', '乳房胀痛']
+            phase_interventions = ['冥想', '早睡', '热敷']
 
         is_stress = date.date() in stress_dates
         if is_stress:
             mood_mod -= 1.5
             energy_mod -= 0.8
             sleep_mod -= 1.0
+            if '焦虑' not in phase_symptoms:
+                phase_symptoms.append('焦虑')
+            if '失眠' not in phase_symptoms:
+                phase_symptoms.append('失眠')
+            if '冥想' not in phase_interventions:
+                phase_interventions.append('冥想')
 
         mood_score = np.clip(base_mood + mood_mod + np.random.normal(0, 0.5), 0, 5)
         energy_score = np.clip(base_energy + energy_mod + np.random.normal(0, 0.4), 0, 4)
@@ -114,6 +148,9 @@ def generate_mock_data():
         sleep_hours = np.clip(base_sleep + sleep_mod + np.random.normal(0, 0.8), 3, 12)
 
         season = get_season(date)
+
+        symptoms_sel = [s for s in phase_symptoms if np.random.random() < 0.7]
+        interventions_sel = [i for i in phase_interventions if np.random.random() < 0.6]
 
         data.append({
             'date': date.strftime('%Y-%m-%d'),
@@ -128,7 +165,9 @@ def generate_mock_data():
             'stress_event': is_stress,
             'season': season,
             'cycle_day': cycle_day,
-            'cycle_length': cycle_length
+            'cycle_length': cycle_length,
+            'symptoms': ','.join(symptoms_sel),
+            'interventions': ','.join(interventions_sel)
         })
 
         cycle_day += 1
@@ -303,6 +342,7 @@ def predict_next_cycle(df):
 def generate_health_summary(df):
     patterns = detect_patterns(df)
     predictions = predict_next_cycle(df)
+    symptom_analysis = get_symptom_analysis(df)
 
     summary = {
         'total_records': len(df),
@@ -311,7 +351,8 @@ def generate_health_summary(df):
         'avg_sleep': round(df['sleep_hours'].mean(), 2),
         'avg_appetite': round(df['appetite'].mean(), 2),
         'patterns': patterns,
-        'predictions': predictions
+        'predictions': predictions,
+        'symptom_analysis': symptom_analysis
     }
 
     return summary
@@ -334,3 +375,157 @@ def filter_data(df, cycle_length_range=None, seasons=None, stress_only=False):
         filtered = filtered.loc[filtered['stress_event'] == True].copy()
 
     return filtered.copy()
+
+
+def parse_list_field(value):
+    if pd.isna(value) or value == '':
+        return []
+    if isinstance(value, list):
+        return value
+    return [s.strip() for s in str(value).split(',') if s.strip()]
+
+
+def get_symptom_frequency(df):
+    symptom_counts = {}
+    for _, row in df.iterrows():
+        symptoms = parse_list_field(row.get('symptoms', ''))
+        for s in symptoms:
+            symptom_counts[s] = symptom_counts.get(s, 0) + 1
+    return symptom_counts
+
+
+def get_symptom_by_phase(df):
+    phase_symptom_counts = {}
+    for phase in PHASE_OPTIONS:
+        phase_symptom_counts[phase] = {}
+        for s in SYMPTOM_OPTIONS:
+            phase_symptom_counts[phase][s] = 0
+
+    for _, row in df.iterrows():
+        phase = row.get('phase', '未知')
+        symptoms = parse_list_field(row.get('symptoms', ''))
+        if phase not in phase_symptom_counts:
+            phase_symptom_counts[phase] = {}
+        for s in symptoms:
+            if s not in phase_symptom_counts[phase]:
+                phase_symptom_counts[phase][s] = 0
+            phase_symptom_counts[phase][s] += 1
+
+    return phase_symptom_counts
+
+
+def get_intervention_effectiveness(df):
+    intervention_stats = {}
+    for intervention in INTERVENTION_OPTIONS:
+        intervention_stats[intervention] = {
+            'count': 0,
+            'mood_with': [],
+            'energy_with': [],
+            'mood_without': [],
+            'energy_without': []
+        }
+
+    for _, row in df.iterrows():
+        interventions = parse_list_field(row.get('interventions', ''))
+        mood = row.get('mood_score')
+        energy = row.get('energy_level')
+
+        for intervention in INTERVENTION_OPTIONS:
+            if intervention in interventions:
+                intervention_stats[intervention]['count'] += 1
+                if pd.notna(mood):
+                    intervention_stats[intervention]['mood_with'].append(mood)
+                if pd.notna(energy):
+                    intervention_stats[intervention]['energy_with'].append(energy)
+            else:
+                if pd.notna(mood):
+                    intervention_stats[intervention]['mood_without'].append(mood)
+                if pd.notna(energy):
+                    intervention_stats[intervention]['energy_without'].append(energy)
+
+    effectiveness = {}
+    for intervention, stats in intervention_stats.items():
+        if stats['count'] >= 1:
+            mood_with = np.mean(stats['mood_with']) if stats['mood_with'] else None
+            mood_without = np.mean(stats['mood_without']) if stats['mood_without'] else None
+            energy_with = np.mean(stats['energy_with']) if stats['energy_with'] else None
+            energy_without = np.mean(stats['energy_without']) if stats['energy_without'] else None
+
+            mood_improve = round(mood_with - mood_without, 2) if (mood_with is not None and mood_without is not None) else None
+            energy_improve = round(energy_with - energy_without, 2) if (energy_with is not None and energy_without is not None) else None
+
+            effectiveness[intervention] = {
+                'count': stats['count'],
+                'mood_with': round(mood_with, 2) if mood_with else None,
+                'mood_without': round(mood_without, 2) if mood_without else None,
+                'energy_with': round(energy_with, 2) if energy_with else None,
+                'energy_without': round(energy_without, 2) if energy_without else None,
+                'mood_improve': mood_improve,
+                'energy_improve': energy_improve,
+                'overall_score': round((mood_improve or 0) + (energy_improve or 0), 2)
+            }
+
+    return effectiveness
+
+
+def get_high_freq_symptom_phases(df):
+    phase_symptom = get_symptom_by_phase(df)
+    result = []
+
+    for phase, symptoms in phase_symptom.items():
+        if phase == '未知':
+            continue
+        phase_df = df[df['phase'] == phase]
+        phase_days = len(phase_df)
+        if phase_days == 0:
+            continue
+        for symptom, count in symptoms.items():
+            if count > 0:
+                freq = round(count / phase_days, 3)
+                result.append({
+                    'phase': phase,
+                    'symptom': symptom,
+                    'count': count,
+                    'phase_days': phase_days,
+                    'frequency': freq
+                })
+
+    result.sort(key=lambda x: x['frequency'], reverse=True)
+    return result
+
+
+def get_symptom_analysis(df):
+    patterns = detect_patterns(df)
+
+    symptom_freq = get_symptom_frequency(df)
+    sorted_symptoms = sorted(symptom_freq.items(), key=lambda x: x[1], reverse=True)
+
+    most_common_symptom = sorted_symptoms[0][0] if sorted_symptoms else None
+
+    phase_symptoms = get_high_freq_symptom_phases(df)
+    high_freq_phases = [x for x in phase_symptoms if x['frequency'] >= 0.3][:5]
+
+    effectiveness = get_intervention_effectiveness(df)
+    sorted_interventions = sorted(
+        effectiveness.items(),
+        key=lambda x: x[1]['overall_score'],
+        reverse=True
+    )
+    most_effective = sorted_interventions[0] if sorted_interventions else None
+
+    predictions = predict_next_cycle(df)
+    next_cycle_symptom_windows = []
+    if high_freq_phases:
+        next_cycle_symptom_windows = [
+            f"{hp['phase']}（{hp['symptom']}高发，频率{int(hp['frequency']*100)}%）"
+            for hp in high_freq_phases[:3]
+        ]
+
+    return {
+        'symptom_frequency': symptom_freq,
+        'most_common_symptom': most_common_symptom,
+        'high_freq_symptom_phases': high_freq_phases,
+        'most_effective_intervention': most_effective,
+        'intervention_effectiveness': effectiveness,
+        'next_cycle_symptom_windows': next_cycle_symptom_windows
+    }
