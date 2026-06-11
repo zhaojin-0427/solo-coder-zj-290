@@ -337,7 +337,9 @@ def save_record(record):
         for key, value in record.items():
             df.loc[idx, key] = value
     else:
-        new_row = pd.DataFrame([record])
+        record_copy = dict(record)
+        record_copy['date'] = record_date
+        new_row = pd.DataFrame([record_copy])
         df = pd.concat([df, new_row], ignore_index=True)
 
     df = df.sort_values('date').reset_index(drop=True)
@@ -417,11 +419,17 @@ def predict_next_cycle(df):
 
     avg_cycle = int(np.mean(cycle_lengths))
 
-    last_period_start = df_sorted[df_sorted['phase'] == '月经期']['date'].max()
-    last_period_start = df_sorted[
-        (df_sorted['phase'] == '月经期') &
-        (df_sorted['date'] == last_period_start)
-    ]['date'].min()
+    last_period_dates = df_sorted[df_sorted['phase'] == '月经期']['date']
+    if len(last_period_dates) == 0 or pd.isna(last_period_dates.max()):
+        last_period_start = pd.Timestamp(datetime.now().date()) - timedelta(days=14)
+    else:
+        last_period_max = last_period_dates.max()
+        last_period_start = df_sorted[
+            (df_sorted['phase'] == '月经期') &
+            (df_sorted['date'] == last_period_max)
+        ]['date'].min()
+        if pd.isna(last_period_start):
+            last_period_start = pd.Timestamp(datetime.now().date()) - timedelta(days=14)
 
     next_period_start = last_period_start + timedelta(days=avg_cycle)
     next_period_end = next_period_start + timedelta(days=5)

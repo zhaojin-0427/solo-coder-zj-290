@@ -1769,8 +1769,8 @@ def generate_report_text(df, summary):
 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
 
 === 数据概览 ===
-记录起始日期: {df['date'].min().strftime('%Y-%m-%d')}
-记录结束日期: {df['date'].max().strftime('%Y-%m-%d')}
+记录起始日期: {df['date'].min().strftime('%Y-%m-%d') if len(df) > 0 and pd.notna(df['date'].min()) else '暂无数据'}
+记录结束日期: {df['date'].max().strftime('%Y-%m-%d') if len(df) > 0 and pd.notna(df['date'].max()) else '暂无数据'}
 总记录天数: {len(df)} 天
 
 === 生活方式总体统计 ===
