@@ -1610,3 +1610,667 @@ def get_pain_bleeding_mood_data(df):
 
     return pd.DataFrame(result)
 
+
+
+KNOWLEDGE_THEMES = [
+    '经期护理',
+    '情绪管理',
+    '症状缓解',
+    '生活方式',
+    '饮食营养',
+    '运动健身',
+    '睡眠健康',
+    '压力调节',
+    '异常识别',
+    '就医指南',
+    '周期科普',
+    '激素知识'
+]
+
+KNOWLEDGE_LIFESTYLE_TRIGGERS = [
+    '高咖啡因',
+    '饮酒',
+    '睡眠不足',
+    '缺乏运动',
+    '过度屏幕',
+    '压力过大',
+    '饮食不规律',
+    '过度社交',
+    '缺乏社交'
+]
+
+KNOWLEDGE_DATABASE = [
+    {
+        'id': 'K001',
+        'title': '月经期如何科学护理',
+        'theme': '经期护理',
+        'phases': ['月经期'],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '月经期是子宫内膜脱落排出的过程，此时宫颈口微张，身体免疫力相对虚弱。建议：1. 注意保暖，尤其是腰腹部保暖，避免接触冷水和生冷食物；2. 保持外阴清洁，勤换卫生巾，建议每3-4小时更换一次；3. 避免剧烈运动和重体力劳动；4. 保证充足休息，避免熬夜；5. 可以适当补充铁质，多吃瘦肉、动物肝脏、红枣等食物。',
+        'key_points': ['保暖', '卫生', '休息', '补铁'],
+        'source': '中国妇女保健协会'
+    },
+    {
+        'id': 'K002',
+        'title': '痛经的分类与缓解方法',
+        'theme': '症状缓解',
+        'phases': ['月经期'],
+        'symptoms': ['腹痛', '腰酸'],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '痛经分为原发性和继发性两种。原发性痛经常见于年轻女性，与前列腺素分泌过多有关。缓解方法：1. 热敷：用热水袋或暖宝宝敷于下腹部，每次15-20分钟；2. 轻柔按摩：顺时针轻轻按摩腹部；3. 适当运动：如散步、瑜伽等轻度运动；4. 饮食调整：喝红糖姜茶，避免咖啡因和酒精；5. 药物缓解：必要时可服用布洛芬等止痛药，但不要空腹服用。如疼痛剧烈影响正常生活，建议就医检查排除继发性痛经的可能。',
+        'key_points': ['热敷', '轻度运动', '饮食调整', '药物缓解'],
+        'source': '中华医学会妇产科学分会'
+    },
+    {
+        'id': 'K003',
+        'title': '经前期综合征（PMS）的自我调节',
+        'theme': '情绪管理',
+        'phases': ['经前期'],
+        'symptoms': ['焦虑', '失眠', '头痛'],
+        'lifestyle_triggers': ['高咖啡因', '睡眠不足', '压力过大'],
+        'risk_levels': ['中'],
+        'content': '经前期综合征通常在月经前7-14天开始出现，包括情绪波动、乳房胀痛、头痛、疲劳、焦虑等。建议：1. 减少咖啡因摄入，避免咖啡、浓茶、巧克力等；2. 保证7-8小时睡眠，建立规律作息；3. 适度有氧运动，如快走、游泳等；4. 补充维生素B6、钙、镁等营养素；5. 练习深呼吸、冥想等放松技巧；6. 记录症状日记，帮助识别触发因素。',
+        'key_points': ['减少咖啡因', '规律作息', '适度运动', '放松技巧'],
+        'source': '美国妇产科学会（ACOG）'
+    },
+    {
+        'id': 'K004',
+        'title': '排卵期的身体变化与受孕知识',
+        'theme': '周期科普',
+        'phases': ['排卵期'],
+        'symptoms': ['乳房胀痛'],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '排卵期通常在下次月经前14天左右，此时雌激素水平达到高峰。身体可能出现：1. 基础体温升高0.3-0.5℃；2. 宫颈粘液增多，透明拉丝状；3. 性欲可能增强；4. 轻微腹痛或乳房胀痛。此时期是受孕的最佳时期，如计划生育可在排卵前后2-3天安排同房。如不计划生育，此时期需特别注意避孕。排卵期精力充沛，适合安排重要工作和运动。',
+        'key_points': ['体温升高', '粘液变化', '易孕期'],
+        'source': '世界卫生组织'
+    },
+    {
+        'id': 'K005',
+        'title': '黄体期的情绪波动应对',
+        'theme': '情绪管理',
+        'phases': ['黄体期'],
+        'symptoms': ['焦虑'],
+        'lifestyle_triggers': ['压力过大', '高咖啡因'],
+        'risk_levels': [],
+        'content': '黄体期孕激素水平升高，可能出现情绪低落、易怒、疲劳等。建议：1. 保持温和的运动，如瑜伽、冥想；2. 多吃富含色氨酸食物，如香蕉、坚果，帮助血清素分泌；3. 避免过度劳累和精神紧张；4. 与家人朋友沟通交流；5. 写情绪日记，了解自己的情绪模式。',
+        'key_points': ['温和运动', '饮食调整', '社交支持'],
+        'source': '中国心理卫生协会'
+    },
+    {
+        'id': 'K006',
+        'title': '高咖啡因摄入对周期的影响',
+        'theme': '生活方式',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['焦虑', '失眠', '头痛'],
+        'lifestyle_triggers': ['高咖啡因'],
+        'risk_levels': [],
+        'content': '咖啡因会刺激神经系统，可能加重经前期焦虑和失眠症状。研究表明，每日摄入超过200mg以上咖啡因（约2杯咖啡）可能：1. 加重乳房胀痛；2. 增加焦虑和情绪波动；3. 影响睡眠质量；4. 加重经量增多。建议经前期和经期减少咖啡因摄入，改用花草茶、温水等。',
+        'key_points': ['200mg阈值', '加重症状', '替代饮品'],
+        'source': '国际妇产科学杂志'
+    },
+    {
+        'id': 'K007',
+        'title': '经期运动的注意事项',
+        'theme': '运动健身',
+        'phases': ['月经期'],
+        'symptoms': ['腹痛', '腰酸'],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '经期并非完全不能运动，适当的轻度运动反而有助于缓解痛经和改善情绪。适合的运动：1. 散步：20-30分钟轻度运动；2. 瑜伽：轻柔的伸展动作；3. 慢跑：节奏缓慢的；4. 游泳：注意卫生。避免的运动：1. 剧烈运动如快跑、跳跃；2. 腹部发力的运动如平板支撑、卷腹；3. 量多时避免游泳。运动后注意保暖和休息。',
+        'key_points': ['轻度运动', '避免剧烈', '注意保暖'],
+        'source': '运动医学学会'
+    },
+    {
+        'id': 'K008',
+        'title': '睡眠与周期的关系',
+        'theme': '睡眠健康',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['失眠'],
+        'lifestyle_triggers': ['睡眠不足'],
+        'risk_levels': [],
+        'content': '激素波动会影响睡眠质量。经前期和经期由于激素变化，可能出现失眠或嗜睡。建议：1. 建立规律的睡眠作息，每天同一时间入睡和起床；2. 睡前1小时避免屏幕时间，避免蓝光刺激；3. 保持卧室温度适宜，稍低的环境；4. 睡前可喝温牛奶、泡脚等放松活动；5. 如失眠严重，可尝试冥想或正念。',
+        'key_points': ['规律作息', '睡前放松', '避免蓝光'],
+        'source': '中国睡眠研究会'
+    },
+    {
+        'id': 'K009',
+        'title': '压力对周期的影响',
+        'theme': '压力调节',
+        'phases': ['经前期', '月经期', '黄体期'],
+        'symptoms': ['焦虑', '失眠', '头痛'],
+        'lifestyle_triggers': ['压力过大'],
+        'risk_levels': ['中', '高'],
+        'content': '长期或剧烈压力会干扰下丘脑-垂体-卵巢轴，导致：1. 周期紊乱，提前或推迟；2. 加重经前期症状；3. 影响排卵；4. 降低免疫力。压力管理方法：1. 每日10分钟深呼吸或冥想；2. 规律运动；3. 合理安排工作和休息；4. 学习时间管理，避免过度劳累；5. 寻求社会支持，与朋友家人倾诉。',
+        'key_points': ['冥想放松', '规律运动', '社会支持'],
+        'source': '世界卫生组织'
+    },
+    {
+        'id': 'K010',
+        'title': '经期饮食原则',
+        'theme': '饮食营养',
+        'phases': ['月经期'],
+        'symptoms': ['腹痛'],
+        'lifestyle_triggers': ['饮食不规律'],
+        'risk_levels': [],
+        'content': '经期饮食原则：1. 多吃富含铁：瘦肉、动物肝脏、红枣、菠菜；2. 多吃富含维生素E：坚果、植物油；3. 避免生冷食物如冰淇淋、冷饮；4. 避免辛辣刺激性食物；5. 适量喝温水、红糖姜茶；6. 适量补充镁：帮助缓解肌肉痉挛。',
+        'key_points': ['补铁', '避免生冷', '温暖食物'],
+        'source': '中国营养学会'
+    },
+    {
+        'id': 'K011',
+        'title': '异常出血的识别与就医时机',
+        'theme': '异常识别',
+        'phases': ['月经期'],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': ['高'],
+        'content': '需要就医的异常情况：1. 量明显增多，每小时湿透一片卫生巾，持续超过2小时以上；2. 经期超过8天；3. 非经期出血或性交后出血；4. 有大血块（超过硬币大小）；5. 剧烈疼痛止痛药无法缓解；6. 周期紊乱连续3个周期以上出现异常。出现以上情况建议及时就医，进行B超和激素检查。',
+        'key_points': ['量多', '经期延长', '非经期出血', '及时就医'],
+        'source': '中华医学会妇产科学分会'
+    },
+    {
+        'id': 'K012',
+        'title': '经期饮酒的危害',
+        'theme': '生活方式',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['头痛', '腹痛'],
+        'lifestyle_triggers': ['饮酒'],
+        'risk_levels': ['中'],
+        'content': '经期饮酒会：1. 加重肝脏负担；2. 血管扩张，可能增多，加重腹痛；3. 影响激素代谢，加重情绪波动；4. 影响睡眠质量。建议经期避免饮酒，尤其是冰镇啤酒和白酒。如必须饮酒，可适量红酒不超过50ml。',
+        'key_points': ['加重腹痛', '影响激素', '避免饮酒'],
+        'source': '中国疾病预防控制中心'
+    },
+    {
+        'id': 'K013',
+        'title': '乳房胀痛的缓解方法',
+        'theme': '症状缓解',
+        'phases': ['经前期', '排卵期', '黄体期'],
+        'symptoms': ['乳房胀痛'],
+        'lifestyle_triggers': ['高咖啡因'],
+        'risk_levels': [],
+        'content': '经前期乳房胀痛与激素水平变化有关。缓解方法：1. 穿着支撑性好的内衣，避免过紧；2. 减少咖啡因和盐的摄入；3. 热敷或冷敷（根据个人感受选择）；4. 补充维生素E和B6；5. 轻度运动如扩胸运动；6. 避免熬夜。如胀痛持续不缓解或触及肿块，建议就医检查排除乳腺疾病。',
+        'key_points': ['支撑内衣', '减少咖啡因', '热敷/冷敷'],
+        'source': '中国抗癌协会'
+    },
+    {
+        'id': 'K014',
+        'title': '头痛的类型与应对',
+        'theme': '症状缓解',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['头痛'],
+        'lifestyle_triggers': ['睡眠不足', '压力过大', '高咖啡因'],
+        'risk_levels': [],
+        'content': '经期相关头痛通常与雌激素下降有关。类型：1. 偏头痛：单侧搏动性疼痛，可能伴有恶心、畏光；2. 紧张性头痛：双侧紧箍感。应对：1. 保持规律作息，避免熬夜；2. 减少咖啡因和酒精；3. 在安静环境休息；4. 适度按摩太阳穴和颈部；5. 必要时服用止痛药，但不要频繁使用。',
+        'key_points': ['规律作息', '安静休息', '适度按摩'],
+        'source': '国际头痛协会'
+    },
+    {
+        'id': 'K015',
+        'title': '卵泡期的健康养护',
+        'theme': '经期护理',
+        'phases': ['卵泡期'],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '卵泡期是卵泡发育成熟的阶段，此时雌激素水平逐渐升高。建议：1. 均衡营养，多吃富含蛋白质和维生素的食物；2. 适度运动，帮助卵泡发育；3. 保持良好心态；4. 可以安排重要工作和学习任务；5. 此时新陈代谢旺盛，是减肥和健身的黄金时期。',
+        'key_points': ['均衡营养', '适度运动', '黄金时期'],
+        'source': '中国妇女保健协会'
+    },
+    {
+        'id': 'K016',
+        'title': '激素变化全解析',
+        'theme': '激素知识',
+        'phases': ['月经期', '卵泡期', '排卵期', '黄体期', '经前期'],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '周期主要受四种激素调控：1. 促卵泡激素（FSH）：刺激卵泡发育；2. 促黄体生成素（LH）：触发排卵；3. 雌激素：促进子宫内膜增生，影响情绪和皮肤；4. 孕激素：使子宫内膜增厚，为着床准备。激素水平随周期变化，影响情绪、体力、食欲等。了解激素变化有助于更好地管理自己的身体。',
+        'key_points': ['FSH', 'LH', '雌激素', '孕激素'],
+        'source': '内分泌学会'
+    },
+    {
+        'id': 'K017',
+        'title': '失眠的非药物干预',
+        'theme': '睡眠健康',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['失眠'],
+        'lifestyle_triggers': ['睡眠不足', '压力过大', '过度屏幕'],
+        'risk_levels': [],
+        'content': '经期失眠非药物改善方法：1. 睡前泡脚：40℃左右温水泡脚15-20分钟；2. 冥想：身体扫描冥想，放松全身；3. 薰衣草香薰；4. 喝温牛奶或蜂蜜水；5. 睡前1小时远离电子设备；6. 保持卧室黑暗安静，温度18-22℃。',
+        'key_points': ['泡脚', '冥想', '睡前放松'],
+        'source': '中国睡眠研究会'
+    },
+    {
+        'id': 'K018',
+        'title': '情绪管理实用技巧',
+        'theme': '情绪管理',
+        'phases': ['经前期', '黄体期', '月经期'],
+        'symptoms': ['焦虑'],
+        'lifestyle_triggers': ['压力过大'],
+        'risk_levels': [],
+        'content': '经前期情绪管理：1. 识别情绪征兆，不要压抑；2. 适度运动释放内啡肽；3. 写情绪日记，记录触发因素；4. 深呼吸放松法：4秒吸气，7秒屏息，8秒呼气；5. 渐进式肌肉放松；6. 寻求专业心理咨询，如情绪严重影响生活。',
+        'key_points': ['情绪觉察', '运动释放', '放松训练'],
+        'source': '中国心理卫生协会'
+    },
+    {
+        'id': 'K019',
+        'title': '屏幕时间管理',
+        'theme': '生活方式',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['失眠', '焦虑'],
+        'lifestyle_triggers': ['过度屏幕'],
+        'risk_levels': [],
+        'content': '过度屏幕时间会：1. 蓝光抑制褪黑素分泌，影响睡眠；2. 增加眼睛疲劳；3. 影响情绪。建议：1. 睡前1小时远离屏幕；2. 使用蓝光滤镜；3. 每使用20分钟，看20英尺外20秒（20-20-20法则）；4. 每天屏幕不超过6小时。',
+        'key_points': ['睡前禁屏', '蓝光滤镜', '20-20-20法则'],
+        'source': '中国眼科协会'
+    },
+    {
+        'id': 'K020',
+        'title': '妇科检查常识',
+        'theme': '就医指南',
+        'phases': [],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '定期妇科检查很重要：1. 有性生活后每年一次；2. 检查时间：月经结束后3-7天；3. 检查前24小时避免性生活、阴道冲洗和上药；4. 穿着便于检查的衣物；5. 带上以往检查报告；6. 如实告知医生症状和病史。',
+        'key_points': ['每年一次', '月经后检查', '准备事项'],
+        'source': '中华医学会妇产科学分会'
+    },
+    {
+        'id': 'K021',
+        'title': '量多的饮食调理',
+        'theme': '饮食营养',
+        'phases': ['月经期'],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': ['中'],
+        'content': '量多时饮食建议：1. 多吃富含铁的食物：红肉、动物肝脏、血豆腐、深绿色蔬菜；2. 补充维生素C帮助铁吸收：橙子、猕猴桃、西红柿；3. 避免活血食物：红枣、红糖、酒精；4. 避免辛辣刺激性食物；5. 如持续量多超过3个周期，建议就医检查。',
+        'key_points': ['补铁', '维生素C', '避免活血'],
+        'source': '中国营养学会'
+    },
+    {
+        'id': 'K022',
+        'title': '经期与社交的平衡',
+        'theme': '生活方式',
+        'phases': ['经前期', '月经期'],
+        'symptoms': ['焦虑'],
+        'lifestyle_triggers': ['过度社交', '缺乏社交'],
+        'risk_levels': [],
+        'content': '经前期和经期社交注意：1. 避免过度社交导致疲劳；2. 但也不要完全孤立自己，适度社交有助于情绪调节；3. 选择轻松的社交活动；4. 学会说"不"，不勉强自己；5. 独处时可以做自己喜欢的事情。',
+        'key_points': ['适度社交', '学会拒绝', '自我关怀'],
+        'source': '中国心理卫生协会'
+    },
+    {
+        'id': 'K023',
+        'title': '排卵期避孕知识',
+        'theme': '周期科普',
+        'phases': ['排卵期'],
+        'symptoms': [],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '排卵日通常在下次月经前14天左右，排卵期包括排卵日前5天和后4天共10天。避孕方法：1. 避孕套：正确使用有效率98%；2. 短效口服避孕药：需每日服用，有效率99%；3. 宫内节育器：适合已生育女性；4. 安全期避孕：失败率较高，不推荐单独使用。',
+        'key_points': ['避孕方法', '有效率'],
+        'source': '国家人口计生委科学技术研究所'
+    },
+    {
+        'id': 'K024',
+        'title': '腰酸的缓解方法',
+        'theme': '症状缓解',
+        'phases': ['月经期'],
+        'symptoms': ['腰酸'],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '经期腰酸缓解：1. 局部热敷：用热水袋或暖宝宝敷腰部；2. 轻柔按摩：双手搓热后轻轻按揉腰部；3. 避免久站久坐，定时活动；4. 选择软硬适中的床垫；5. 避免穿高跟鞋；6. 补充钙质和镁。',
+        'key_points': ['热敷', '适度活动', '合适床垫'],
+        'source': '中国康复医学会'
+    },
+    {
+        'id': 'K025',
+        'title': '焦虑情绪的自我关怀',
+        'theme': '情绪管理',
+        'phases': ['经前期', '黄体期'],
+        'symptoms': ['焦虑'],
+        'lifestyle_triggers': ['压力过大', '睡眠不足'],
+        'risk_levels': ['中'],
+        'content': '经期焦虑应对：1. 识别焦虑来源，是压力还是激素变化；2. 练习正念冥想；3. 规律运动，每周3-5次，每次30分钟；4. 减少咖啡因和酒精；5. 保持血糖稳定，避免高糖饮食；6. 焦虑严重时寻求专业帮助。',
+        'key_points': ['正念冥想', '规律运动', '减少刺激物'],
+        'source': '中国心理卫生协会'
+    },
+    {
+        'id': 'K026',
+        'title': '经前期饮食调节指南',
+        'theme': '饮食营养',
+        'phases': ['经前期'],
+        'symptoms': ['焦虑', '头痛', '乳房胀痛'],
+        'lifestyle_triggers': ['高咖啡因', '饮食不规律'],
+        'risk_levels': [],
+        'content': '经前期饮食调节非常重要：1. 增加富含色氨酸食物：火鸡、香蕉、燕麦，帮助血清素合成；2. 增加镁摄入：坚果、豆类、绿叶蔬菜，缓解肌肉紧张和情绪波动；3. 增加B族维生素：全谷物、瘦肉，改善情绪；4. 减少精制糖和高盐食物；5. 少食多餐，保持血糖稳定。',
+        'key_points': ['色氨酸', '镁', 'B族维生素', '稳定血糖'],
+        'source': '中国营养学会'
+    },
+    {
+        'id': 'K027',
+        'title': '经期保暖的科学依据',
+        'theme': '经期护理',
+        'phases': ['月经期'],
+        'symptoms': ['腹痛', '腰酸'],
+        'lifestyle_triggers': [],
+        'risk_levels': [],
+        'content': '经期保暖能有效缓解痛经：1. 热敷促进盆腔血液循环，缓解子宫平滑肌痉挛；2. 腰腹部保暖温度建议40-45℃；3. 避免下腹部受凉，不穿露脐装；4. 不吃生冷食物，不喝冷饮；5. 可用暖宝宝、热水袋或泡脚。研究表明，热敷的镇痛效果与布洛芬相当且无副作用。',
+        'key_points': ['促进血液循环', '40-45℃', '无副作用镇痛'],
+        'source': '中华医学会妇产科学分会'
+    },
+    {
+        'id': 'K028',
+        'title': '黄体期饮食与体重管理',
+        'theme': '饮食营养',
+        'phases': ['黄体期'],
+        'symptoms': [],
+        'lifestyle_triggers': ['饮食不规律'],
+        'risk_levels': [],
+        'content': '黄体期孕激素升高，食欲增加，容易水肿。建议：1. 控制碳水化合物摄入，选择低GI食物；2. 增加蛋白质摄入，增强饱腹感；3. 减少盐分摄入，预防水肿；4. 多喝水，促进新陈代谢；5. 适量吃黑巧克力（70%以上可可），缓解情绪低落。',
+        'key_points': ['低GI食物', '高蛋白', '控盐', '适量黑巧'],
+        'source': '中国营养学会'
+    }
+]
+
+
+KNOWLEDGE_USER_DATA_FILE = 'knowledge_user_data.json'
+
+
+def init_knowledge_user_data():
+    import json
+    if os.path.exists(KNOWLEDGE_USER_DATA_FILE):
+        try:
+            with open(KNOWLEDGE_USER_DATA_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {
+        'read_ids': [],
+        'favorite_ids': [],
+        'last_read_date': None
+    }
+
+
+def save_knowledge_user_data(data):
+    import json
+    with open(KNOWLEDGE_USER_DATA_FILE, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def mark_knowledge_read(knowledge_id):
+    data = init_knowledge_user_data()
+    if knowledge_id not in data['read_ids']:
+        data['read_ids'].append(knowledge_id)
+    data['last_read_date'] = datetime.now().strftime('%Y-%m-%d')
+    save_knowledge_user_data(data)
+    return data
+
+
+def mark_knowledge_favorite(knowledge_id):
+    data = init_knowledge_user_data()
+    if knowledge_id in data['favorite_ids']:
+        data['favorite_ids'].remove(knowledge_id)
+    else:
+        data['favorite_ids'].append(knowledge_id)
+    save_knowledge_user_data(data)
+    return data
+
+
+def get_knowledge_statistics():
+    user_data = init_knowledge_user_data()
+    total = len(KNOWLEDGE_DATABASE)
+    read_count = len(user_data['read_ids'])
+    favorite_count = len(user_data['favorite_ids'])
+    coverage = round(read_count / total * 100, 1) if total > 0 else 0
+    return {
+        'total_knowledge': total,
+        'read_count': read_count,
+        'favorite_count': favorite_count,
+        'coverage_rate': coverage,
+        'read_ids': user_data['read_ids'],
+        'favorite_ids': user_data['favorite_ids']
+    }
+
+
+def match_knowledge_by_conditions(phase=None, symptoms=None, lifestyle_triggers=None,
+                                  risk_level=None, stress_event=False,
+                                  theme=None, favorite_only=False):
+    matched = []
+    user_data = init_knowledge_user_data()
+
+    if favorite_only:
+        items = [k for k in KNOWLEDGE_DATABASE if k['id'] in user_data['favorite_ids']]
+    else:
+        items = KNOWLEDGE_DATABASE[:]
+
+    for k in items:
+        score = 0
+        match_reasons = []
+
+        if phase and phase in k['phases']:
+            score += 3
+            match_reasons.append(f'适用于{phase}')
+
+        if symptoms:
+            matched_symptoms = [s for s in symptoms if s in k['symptoms']]
+            if matched_symptoms:
+                score += len(matched_symptoms) * 2
+                match_reasons.append(f'相关症状: {", ".join(matched_symptoms)}')
+
+        if lifestyle_triggers:
+            matched_triggers = [t for t in lifestyle_triggers if t in k['lifestyle_triggers']]
+            if matched_triggers:
+                score += len(matched_triggers) * 1.5
+                match_reasons.append(f'相关生活方式: {", ".join(matched_triggers)}')
+
+        if risk_level and risk_level in k['risk_levels']:
+            score += 2
+            match_reasons.append(f'风险等级匹配')
+
+        if stress_event and '压力过大' in k['lifestyle_triggers']:
+            score += 1.5
+            match_reasons.append('压力事件相关')
+
+        if theme and k['theme'] == theme:
+            score += 1
+
+        if score > 0:
+            content = k.get('content', '')
+            summary = k.get('summary', '') if k.get('summary') else (content[:80] + '...' if len(content) > 80 else content)
+            max_score = 3 + (len(symptoms) * 2 if symptoms else 0) + (len(lifestyle_triggers) * 1.5 if lifestyle_triggers else 0) + 2 + 1.5 + 1
+            match_pct = round(score / max(max_score, 1) * 100, 0)
+            key_points = k.get('key_points', [])
+            observation = '、'.join(key_points) if key_points else '建议持续观察症状变化情况'
+            when_to_see = k.get('when_to_see_doctor', '如症状持续加重或伴有发热、大量出血等情况，请及时就医')
+            care_tip = k.get('care_tip', observation if observation else '注意休息，保持良好生活习惯')
+
+            matched.append({
+                **k,
+                'duration': k.get('duration', '约3分钟'),
+                'summary': summary,
+                'observation': observation,
+                'when_to_see_doctor': when_to_see,
+                'care_tip': care_tip,
+                'match_score': round(score, 1),
+                'match_percentage': match_pct,
+                'match_reasons': match_reasons,
+                'is_read': k['id'] in user_data['read_ids'],
+                'is_favorite': k['id'] in user_data['favorite_ids']
+            })
+
+    matched.sort(key=lambda x: x['match_score'], reverse=True)
+    return matched
+
+
+def get_daily_suggestions(df, today_date=None):
+    if today_date is None:
+        today_date = datetime.now().date()
+    today_str = today_date.strftime('%Y-%m-%d')
+
+    today_record = None
+    matched_rows = df[df['date'] == today_str]
+    if len(matched_rows) > 0:
+        today_record = matched_rows.iloc[0]
+
+    if today_record is None:
+        predictions = predict_next_cycle(df)
+        today_phase = None
+        today_symptoms = []
+        today_stress = False
+        today_risk = '低'
+
+        today_prediction = None
+        for pred in predictions['high_risk_days']:
+            if pred['date'] == today_str:
+                today_prediction = pred
+                break
+
+        if today_prediction:
+            today_phase = today_prediction['phase']
+            today_risk = today_prediction['risk_level']
+    else:
+        today_phase = today_record['phase']
+        today_symptoms = parse_list_field(today_record.get('symptoms', ''))
+        today_stress = bool(today_record.get('stress_event', False))
+        today_risk = '低'
+
+    today_lifestyle_triggers = []
+    if today_record is not None:
+        if float(today_record.get('caffeine_cups', 0)) > 2:
+            today_lifestyle_triggers.append('高咖啡因')
+        if today_record.get('alcohol') in ['中量', '大量']:
+            today_lifestyle_triggers.append('饮酒')
+        if float(today_record.get('sleep_hours', 8)) < 6:
+            today_lifestyle_triggers.append('睡眠不足')
+        if int(today_record.get('exercise_minutes', 30)) == 0:
+            today_lifestyle_triggers.append('缺乏运动')
+        if float(today_record.get('screen_hours', 4)) > 6:
+            today_lifestyle_triggers.append('过度屏幕')
+
+    matched = match_knowledge_by_conditions(
+        phase=today_phase,
+        symptoms=today_symptoms,
+        lifestyle_triggers=today_lifestyle_triggers,
+        stress_event=today_stress
+    )
+
+    top_suggestions = matched[:3]
+    if not top_suggestions:
+        fallback = match_knowledge_by_conditions(phase=today_phase)[:3]
+        if not fallback:
+            fallback = get_all_knowledge()[:3]
+        top_suggestions = fallback
+
+    return {
+        'today_phase': today_phase,
+        'today_symptoms': today_symptoms,
+        'today_lifestyle_triggers': today_lifestyle_triggers,
+        'today_stress': today_stress,
+        'suggestions': top_suggestions,
+        'risk_level': today_risk
+    }
+
+
+def get_phase_care_suggestions(phase):
+    return match_knowledge_by_conditions(phase=phase)[:5]
+
+
+def get_symptom_explanation(symptom):
+    return match_knowledge_by_conditions(symptoms=[symptom])
+
+
+def get_knowledge_by_theme(theme):
+    user_data = init_knowledge_user_data()
+    result = []
+    for k in KNOWLEDGE_DATABASE:
+        if k['theme'] == theme:
+            content = k.get('content', '')
+            result.append({
+                **k,
+                'duration': k.get('duration', '约3分钟'),
+                'summary': k.get('summary', '') if k.get('summary') else (content[:80] + '...' if len(content) > 80 else content),
+                'observation': '、'.join(k.get('key_points', [])) if k.get('key_points') else '建议持续观察症状变化情况',
+                'when_to_see_doctor': k.get('when_to_see_doctor', '如症状持续加重或伴有发热、大量出血等情况，请及时就医'),
+                'care_tip': k.get('care_tip', '、'.join(k.get('key_points', [])) if k.get('key_points') else '注意休息，保持良好生活习惯'),
+                'is_read': k['id'] in user_data['read_ids'],
+                'is_favorite': k['id'] in user_data['favorite_ids']
+            })
+    return result
+
+
+def get_all_knowledge():
+    user_data = init_knowledge_user_data()
+    result = []
+    for k in KNOWLEDGE_DATABASE:
+        content = k.get('content', '')
+        result.append({
+            **k,
+            'duration': k.get('duration', '约3分钟'),
+            'summary': k.get('summary', '') if k.get('summary') else (content[:80] + '...' if len(content) > 80 else content),
+            'observation': '、'.join(k.get('key_points', [])) if k.get('key_points') else '建议持续观察症状变化情况',
+            'when_to_see_doctor': k.get('when_to_see_doctor', '如症状持续加重或伴有发热、大量出血等情况，请及时就医'),
+            'care_tip': k.get('care_tip', '、'.join(k.get('key_points', [])) if k.get('key_points') else '注意休息，保持良好生活习惯'),
+            'is_read': k['id'] in user_data['read_ids'],
+            'is_favorite': k['id'] in user_data['favorite_ids']
+        })
+    return result
+
+
+def get_cycle_knowledge_summary(df):
+    predictions = predict_next_cycle(df)
+    anomaly_result = detect_cycle_anomalies(df)
+    next_cycle_risk = predict_next_cycle_anomaly_risk(anomaly_result, df)
+
+    next_phase_knowledge = []
+    for phase in ['经前期', '月经期']:
+        phase_knowledge = match_knowledge_by_conditions(phase=phase)[:2]
+        next_phase_knowledge.extend(phase_knowledge)
+
+    symptom_analysis = get_symptom_analysis(df)
+    top_symptoms = []
+    if symptom_analysis.get('high_freq_symptom_phases'):
+        top_symptoms = [x['symptom'] for x in symptom_analysis['high_freq_symptom_phases'][:2]]
+
+    symptom_knowledge = []
+    for s in top_symptoms:
+        sk = match_knowledge_by_conditions(symptoms=[s])[:1]
+        symptom_knowledge.extend(sk)
+
+    risk_level = next_cycle_risk.get('overall_risk', '低')
+    risk_knowledge = match_knowledge_by_conditions(risk_level=risk_level)[:2]
+
+    lifestyle_triggers = []
+    lifestyle_analysis = get_lifestyle_analysis(df)
+    for t in lifestyle_analysis.get('triggers', {}).get('high_risk_triggers', [])[:2]:
+        factor = t.get('factor', '')
+        if factor:
+            lifestyle_triggers.append(factor)
+
+    lifestyle_knowledge = match_knowledge_by_conditions(
+        lifestyle_triggers=lifestyle_triggers
+    )[:2]
+
+    all_knowledge = next_phase_knowledge + symptom_knowledge + risk_knowledge + lifestyle_knowledge
+
+    seen_ids = set()
+    unique_knowledge = []
+    for k in all_knowledge:
+        if k['id'] not in seen_ids:
+            seen_ids.add(k['id'])
+            unique_knowledge.append(k)
+
+    next_cycle_themes = set()
+    for k in unique_knowledge:
+        next_cycle_themes.add(k['theme'])
+
+    return {
+        'cycle_knowledge': unique_knowledge[:6],
+        'next_cycle_themes': list(next_cycle_themes)[:5],
+        'lifestyle_sources': lifestyle_triggers
+    }

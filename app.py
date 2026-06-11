@@ -1,5 +1,5 @@
 import dash
-from dash import dcc, html, Input, Output, State, callback
+from dash import dcc, html, Input, Output, State, callback, ALL, MATCH, ctx
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import plotly.express as px
@@ -22,7 +22,13 @@ from data_manager import (
     get_lifestyle_phase_distribution, detect_lifestyle_triggers,
     detect_cycle_anomalies, get_anomaly_statistics, get_medical_reminders,
     predict_next_cycle_anomaly_risk, get_pain_bleeding_mood_data,
-    BLEEDING_SCORE, PAIN_SCORE
+    BLEEDING_SCORE, PAIN_SCORE,
+    KNOWLEDGE_THEMES, KNOWLEDGE_DATABASE,
+    init_knowledge_user_data, save_knowledge_user_data,
+    mark_knowledge_read, mark_knowledge_favorite, get_knowledge_statistics,
+    match_knowledge_by_conditions, get_daily_suggestions,
+    get_phase_care_suggestions, get_symptom_explanation,
+    get_knowledge_by_theme, get_all_knowledge, get_cycle_knowledge_summary
 )
 
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
@@ -941,7 +947,7 @@ def create_anomaly_risk_prediction_card(risk_prediction):
     return card
 
 
-def create_prediction_card(predictions, risk_prediction=None):
+def create_prediction_card(predictions, risk_prediction=None, df=None):
     lifestyle_alerts = []
     reminders = predictions.get('lifestyle_risk_reminders', [])
     if reminders:
@@ -956,6 +962,21 @@ def create_prediction_card(predictions, risk_prediction=None):
                 for r in reminders
             ])
         ]))
+
+    knowledge_section = []
+    if df is not None and len(df) > 0:
+        cycle_summary = get_cycle_knowledge_summary(df)
+        next_themes = cycle_summary.get('next_cycle_themes', [])
+        if next_themes:
+            knowledge_section.append(html.Hr())
+            knowledge_section.append(html.Div([
+                html.I(className="bi bi-journal-text text-primary me-2"),
+                html.Strong("下周期建议关注的科普主题:", className="text-primary"),
+                html.Div([
+                    dbc.Badge(t, color="primary", pill=True, className="me-1 mb-1")
+                    for t in next_themes
+                ], className="mt-2 ms-1")
+            ]))
 
     card = dbc.Card([
         dbc.CardHeader([
@@ -995,14 +1016,15 @@ def create_prediction_card(predictions, risk_prediction=None):
                 html.Br(),
                 html.Small("未来30天高危情绪日标记在日历中")
             ]),
-            html.Div(lifestyle_alerts)
+            html.Div(lifestyle_alerts),
+            html.Div(knowledge_section)
         ])
     ], className="h-100")
 
     return card
 
 
-def create_patterns_card(patterns, symptom_analysis=None, lifestyle_analysis=None):
+def create_patterns_card(patterns, symptom_analysis=None, lifestyle_analysis=None, df=None):
     pms_drop = f"{patterns['pms_mood_drop']} 分" if patterns['pms_mood_drop'] is not None else "暂无数据"
     ovulation_boost = f"+{patterns['ovulation_energy_boost']} 级" if patterns['ovulation_energy_boost'] is not None else "暂无数据"
     stress_impact = f"-{patterns['stress_impact']} 分" if patterns['stress_impact'] is not None else "暂无对比数据"
@@ -1117,11 +1139,44 @@ def create_patterns_card(patterns, symptom_analysis=None, lifestyle_analysis=Non
                 ])
             ]),
             html.Div(symptom_section) if symptom_section else None,
-            html.Div(lifestyle_section) if lifestyle_section else None
+            html.Div(lifestyle_section) if lifestyle_section else None,
+            html.Div(_build_patterns_knowledge_section(df)) if df is not None and len(df) > 0 else None
         ])
     ], className="h-100")
 
     return card
+
+
+def _build_patterns_knowledge_section(df):
+    cycle_summary = get_cycle_knowledge_summary(df)
+    cycle_knowledge = cycle_summary.get('cycle_knowledge', [])
+    next_themes = cycle_summary.get('next_cycle_themes', [])
+
+    children = [html.Hr()]
+
+    if cycle_knowledge:
+        children.append(html.Div([
+            html.I(className="bi bi-star text-warning me-2"),
+            html.Strong("本周期重点知识提醒:", className="text-warning"),
+            html.Div([
+                html.Div([
+                    html.Span(f"📌 {k['title']}", className="d-block mb-1"),
+                    html.Small(f"来源: {k.get('source', '权威医学指南')}", className="text-muted")
+                ], className="ms-4 mb-2 border-start border-warning ps-2")
+                for k in cycle_knowledge[:3]
+            ])
+        ]))
+
+    if next_themes:
+        children.append(html.Div([
+            html.I(className="bi bi-bookmarks text-primary me-2"),
+            html.Strong("个性化照护建议来源:", className="text-primary"),
+            html.Div([
+                html.Small("基于您的症状、生活方式和阶段数据匹配自内置知识库条目，参考《妇产科学》《中国女性经期健康指南》等权威资料。", className="text-muted d-block")
+            ], className="mt-1 ms-4")
+        ], className="mt-3"))
+
+    return children
 
 
 def create_symptom_frequency_chart(df):
@@ -1276,6 +1331,265 @@ def create_intervention_comparison_chart(df):
     )
 
     return fig
+
+
+def create_daily_suggestions_card(daily_suggestions):
+    if not daily_suggestions or not daily_suggestions.get('suggestions'):
+        return dbc.Card([
+            dbc.CardHeader([
+                html.I(className="bi bi-lightbulb me-2"),
+                html.Strong("今日建议阅读"),
+                html.Span(f" · {daily_suggestions.get('today_phase', '未知阶段')}", className="text-muted small")
+            ]),
+            dbc.CardBody([
+                html.Div("暂无今日推荐，记录更多数据以获得个性化建议。", className="text-muted text-center py-3")
+            ])
+        ], className="mb-3 border-primary")
+
+    phase = daily_suggestions.get('today_phase', '未知阶段')
+    suggestions = daily_suggestions['suggestions'][:3]
+
+    suggestion_items = []
+    for idx, s in enumerate(suggestions):
+        match_pct = int(s.get('match_percentage', 0))
+        badge_color = "success" if match_pct >= 70 else ("warning" if match_pct >= 40 else "secondary")
+        suggestion_items.append(
+            html.Div([
+                html.Div([
+                    html.Strong(f"{idx + 1}. {s['title']}"),
+                    dbc.Badge(f"{match_pct}%匹配", color=badge_color, className="ms-2", pill=True),
+                    dbc.Badge(s['theme'], color="info", className="ms-1", pill=True)
+                ], className="d-flex align-items-center mb-1"),
+                html.Div(s.get('summary', ''), className="text-muted small mb-1"),
+                html.Div([
+                    dbc.Button("标记已读", id={'type': 'knowledge-read-btn', 'index': s['id']},
+                               size="sm", color="outline-secondary", className="me-1"),
+                    dbc.Button("收藏", id={'type': 'knowledge-fav-btn', 'index': s['id']},
+                               size="sm", color="outline-warning")
+                ], className="mt-2")
+            ], className="border-bottom pb-2 mb-2")
+        )
+
+    if len(suggestion_items) > 0:
+        suggestion_items[-1] = html.Div([
+            html.Div([
+                html.Strong(f"3. {suggestions[-1]['title']}"),
+                dbc.Badge(f"{int(suggestions[-1].get('match_percentage', 0))}%匹配",
+                          color="success" if int(suggestions[-1].get('match_percentage', 0)) >= 70
+                          else ("warning" if int(suggestions[-1].get('match_percentage', 0)) >= 40 else "secondary"),
+                          className="ms-2", pill=True),
+                dbc.Badge(suggestions[-1]['theme'], color="info", className="ms-1", pill=True)
+            ], className="d-flex align-items-center mb-1"),
+            html.Div(suggestions[-1].get('summary', ''), className="text-muted small mb-1"),
+            html.Div([
+                dbc.Button("标记已读", id={'type': 'knowledge-read-btn', 'index': suggestions[-1]['id']},
+                           size="sm", color="outline-secondary", className="me-1"),
+                dbc.Button("收藏", id={'type': 'knowledge-fav-btn', 'index': suggestions[-1]['id']},
+                           size="sm", color="outline-warning")
+            ], className="mt-2")
+        ], className="pb-1")
+
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="bi bi-lightbulb text-warning me-2"),
+            html.Strong("今日建议阅读/照护提示"),
+            html.Span(f" · {phase}", className="text-muted small")
+        ], className="bg-warning bg-opacity-10"),
+        dbc.CardBody(suggestion_items, className="py-3")
+    ], className="mb-3 border-warning")
+
+
+def create_knowledge_coverage_card(stats):
+    coverage = stats.get('coverage_rate', 0.0)
+    total = stats.get('total_knowledge', 0)
+    read = stats.get('read_count', 0)
+    favorite = stats.get('favorite_count', 0)
+
+    progress_color = "success" if coverage >= 60 else ("warning" if coverage >= 30 else "danger")
+
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="bi bi-bar-chart-line me-2"),
+            html.Strong("已读知识覆盖率")
+        ]),
+        dbc.CardBody([
+            dbc.Progress(
+                label=f"{coverage:.0f}%",
+                value=coverage,
+                color=progress_color,
+                style={"height": "24px", "fontWeight": "bold"}
+            ),
+            html.Div([
+                html.Small([
+                    html.Span(f"📚 总计 {total} 条", className="me-3"),
+                    html.Span(f"✅ 已读 {read} 条", className="me-3 text-success"),
+                    html.Span(f"⭐ 收藏 {favorite} 条", className="text-warning")
+                ])
+            ], className="mt-2 text-center")
+        ])
+    ], className="mb-3")
+
+
+def create_phase_care_card(phase):
+    suggestions = get_phase_care_suggestions(phase)
+    if not suggestions:
+        return dbc.Card([
+            dbc.CardHeader([
+                html.I(className="bi bi-heart-pulse text-danger me-2"),
+                html.Strong("阶段照护建议")
+            ]),
+            dbc.CardBody(html.Div("暂无阶段照护建议", className="text-muted text-center py-2"))
+        ], className="mb-3")
+
+    items = []
+    for s in suggestions:
+        items.append(
+            html.Div([
+                html.Div(html.Strong(f"🌿 {s['title']}"), className="mb-1"),
+                html.Div(s.get('summary', ''), className="text-muted small"),
+                html.Div([
+                    html.Span("💡 照护要点: ", className="text-primary fw-bold small"),
+                    html.Span(s.get('care_tip', ''), className="small")
+                ], className="mt-1")
+            ], className="border-start border-3 border-danger ps-3 mb-3 pb-2")
+        )
+
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="bi bi-heart-pulse text-danger me-2"),
+            html.Strong(f"阶段照护建议 · {phase}")
+        ], className="bg-danger bg-opacity-10"),
+        dbc.CardBody(items, className="py-3")
+    ], className="mb-3 border-danger")
+
+
+def create_symptom_explanation_panel(symptoms):
+    if not symptoms:
+        return dbc.Card([
+            dbc.CardHeader([
+                html.I(className="bi bi-file-medical me-2"),
+                html.Strong("症状解释与观察要点")
+            ]),
+            dbc.CardBody(html.Div("记录症状后将显示相关解释与观察建议。", className="text-muted text-center py-2"))
+        ], className="mb-3")
+
+    all_explanations = []
+    seen_ids = set()
+    for sym in symptoms:
+        exps = get_symptom_explanation(sym)
+        for e in exps:
+            if e['id'] not in seen_ids:
+                seen_ids.add(e['id'])
+                all_explanations.append(e)
+
+    if not all_explanations:
+        return dbc.Card([
+            dbc.CardHeader([
+                html.I(className="bi bi-file-medical me-2"),
+                html.Strong("症状解释与观察要点")
+            ]),
+            dbc.CardBody(html.Div("暂无相关症状解释。", className="text-muted text-center py-2"))
+        ], className="mb-3")
+
+    items = []
+    for e in all_explanations:
+        items.append(
+            dbc.AccordionItem([
+                html.P(e.get('content', ''), className="mb-2"),
+                html.Div([
+                    html.Strong("🔍 观察要点: ", className="text-info"),
+                    html.Span(e.get('observation', ''), className="small")
+                ], className="mb-2"),
+                html.Div([
+                    html.Strong("⚠️ 就医指征: ", className="text-danger"),
+                    html.Span(e.get('when_to_see_doctor', ''), className="small")
+                ], className="mb-2"),
+                html.Div([
+                    html.Small("来源: ", className="text-muted"),
+                    html.Small(e.get('source', ''), className="text-muted fst-italic")
+                ])
+            ], title=f"📋 {e['title']}")
+        )
+
+    return dbc.Card([
+        dbc.CardHeader([
+            html.I(className="bi bi-file-medical text-info me-2"),
+            html.Strong("症状解释与观察要点"),
+            html.Span(f" · {len(symptoms)}个症状", className="text-muted small ms-2")
+        ], className="bg-info bg-opacity-10"),
+        dbc.CardBody([
+            dbc.Accordion(items, start_collapsed=True, flush=True)
+        ], className="py-2")
+    ], className="mb-3 border-info")
+
+
+def create_knowledge_recommendation_list(knowledge_list, user_data, theme_filter="全部", favorite_only=False):
+    filtered = []
+    for k in knowledge_list:
+        if favorite_only and k['id'] not in user_data.get('favorites', []):
+            continue
+        if theme_filter != "全部" and k['theme'] != theme_filter:
+            continue
+        filtered.append(k)
+
+    if not filtered:
+        return html.Div([
+            html.Div([
+                html.Span(f"({len(filtered)})", className="text-muted small")
+            ]),
+            html.Div("没有符合筛选条件的知识条目。", className="text-muted text-center py-3")
+        ])
+
+    items = []
+    for k in filtered:
+        is_read = k['id'] in user_data.get('read', [])
+        is_fav = k['id'] in user_data.get('favorites', [])
+        read_icon = "✅ " if is_read else "⬜ "
+        fav_icon = "⭐ " if is_fav else "☆ "
+        items.append(
+            html.Div([
+                html.Div([
+                    html.Span(fav_icon, className="text-warning"),
+                    html.Span(read_icon, className="text-success"),
+                    html.Strong(k['title']),
+                    dbc.Badge(k['theme'], color="primary", className="ms-2", pill=True),
+                    html.Span(f" · {k['duration']}", className="text-muted small")
+                ], className="d-flex align-items-center mb-1"),
+                html.Div(k.get('summary', ''), className="text-muted small mb-2"),
+                dbc.Collapse([
+                    html.Div(k.get('content', ''), className="mb-2"),
+                    html.Div([
+                        html.Small("观察要点: ", className="text-info fw-bold"),
+                        html.Small(k.get('observation', ''))
+                    ], className="mb-1"),
+                    html.Div([
+                        html.Small("就医指征: ", className="text-danger fw-bold"),
+                        html.Small(k.get('when_to_see_doctor', ''))
+                    ], className="mb-2"),
+                    html.Div([
+                        html.Small("来源: ", className="text-muted"),
+                        html.Small(k.get('source', ''), className="text-muted fst-italic")
+                    ])
+                ], id={'type': 'knowledge-collapse', 'index': k['id']}, is_open=False),
+                html.Div([
+                    dbc.Button("展开/收起", id={'type': 'knowledge-toggle-btn', 'index': k['id']},
+                               size="sm", color="outline-primary", className="me-1"),
+                    dbc.Button("已读" if is_read else "标记已读",
+                               id={'type': 'knowledge-read-btn', 'index': k['id']},
+                               size="sm", color="success" if is_read else "outline-success", className="me-1"),
+                    dbc.Button("已收藏" if is_fav else "收藏",
+                               id={'type': 'knowledge-fav-btn', 'index': k['id']},
+                               size="sm", color="warning" if is_fav else "outline-warning")
+                ], className="mt-2")
+            ], className="border-bottom pb-3 mb-3")
+        )
+
+    return html.Div([
+        html.Div([
+            html.Span(f"({len(filtered)})", className="text-muted small")
+        ]),
+        html.Div(items)
+    ])
 
 
 sidebar = dbc.Col([
@@ -1508,7 +1822,8 @@ sidebar = dbc.Col([
             ])
         ])
     ]),
-    html.Div(id='save-status', className="mt-3")
+    html.Div(id='save-status', className="mt-3"),
+    html.Div(id='sidebar-daily-suggestions', className="mt-3")
 ], xs=12, md=4, lg=3, className="bg-light p-4 sidebar-col", style={'maxHeight': '100vh', 'overflowY': 'auto'})
 
 
@@ -1842,6 +2157,64 @@ main_content = dbc.Col([
         ], width=12)
     ], className="mb-4"),
 
+    html.Hr(className="my-4"),
+    html.Div([
+        html.H3("📚 周期知识库与个性化科普助手", className="text-center mb-4 text-primary"),
+        html.P("根据您的周期阶段、症状和生活方式，为您推荐个性化的健康科普内容与照护建议。",
+               className="text-center text-muted mb-4")
+    ]),
+
+    dbc.Row([
+        dbc.Col([
+            html.Div(id='daily-suggestions-card')
+        ], xs=12, lg=7),
+        dbc.Col([
+            html.Div(id='knowledge-coverage-card')
+        ], xs=12, lg=5)
+    ], className="mb-4 g-3"),
+
+    dbc.Row([
+        dbc.Col([
+            html.Div(id='phase-care-card')
+        ], xs=12, lg=6),
+        dbc.Col([
+            html.Div(id='symptom-explanation-panel')
+        ], xs=12, lg=6)
+    ], className="mb-4 g-3"),
+
+    dbc.Row([
+        dbc.Col([
+            dbc.Card([
+                dbc.CardHeader([
+                    html.I(className="bi bi-book text-primary me-2"),
+                    html.Strong("知识推荐列表")
+                ]),
+                dbc.CardBody([
+                    dbc.Row([
+                        dbc.Col([
+                            dcc.Dropdown(
+                                id='knowledge-theme-filter',
+                                options=[{"label": "全部主题", "value": "全部"}] +
+                                        [{"label": t, "value": t} for t in KNOWLEDGE_THEMES],
+                                value="全部",
+                                clearable=False
+                            )
+                        ], width=8),
+                        dbc.Col([
+                            dbc.Switch(
+                                id='knowledge-favorite-switch',
+                                label="仅显示收藏",
+                                value=False,
+                                className="mt-2"
+                            )
+                        ], width=4)
+                    ], className="mb-3"),
+                    html.Div(id='knowledge-recommendation-list-content')
+                ], className="py-3")
+            ], className="mb-3 border-primary")
+        ], width=12)
+    ], className="mb-4"),
+
     dbc.Row([
         dbc.Col([
             html.Div(id='patterns-card')
@@ -1854,7 +2227,9 @@ app.layout = dbc.Container([
     dbc.Row([
         sidebar,
         main_content
-    ], className="g-0")
+    ], className="g-0"),
+    dcc.Store(id='knowledge-data-store', data={'version': 0}),
+    dcc.Store(id='knowledge-collapse-store', data={})
 ], fluid=True)
 
 
@@ -1905,6 +2280,12 @@ def update_appetite_label(value):
     Output('anomaly-stats-card', 'children'),
     Output('medical-reminders-list', 'children'),
     Output('anomaly-risk-prediction-card', 'children'),
+    Output('sidebar-daily-suggestions', 'children'),
+    Output('daily-suggestions-card', 'children'),
+    Output('knowledge-coverage-card', 'children'),
+    Output('phase-care-card', 'children'),
+    Output('symptom-explanation-panel', 'children'),
+    Output('knowledge-recommendation-list-content', 'children'),
     Input('save-record-btn', 'n_clicks'),
     Input('filter-cycle-length', 'value'),
     Input('filter-season', 'value'),
@@ -1920,6 +2301,9 @@ def update_appetite_label(value):
     Input('filter-bleeding', 'value'),
     Input('filter-pain', 'value'),
     Input('filter-anomaly-flags', 'value'),
+    Input('knowledge-theme-filter', 'value'),
+    Input('knowledge-favorite-switch', 'value'),
+    Input('knowledge-data-store', 'data'),
     State('record-date', 'date'),
     State('record-phase', 'value'),
     State('record-mood', 'value'),
@@ -1946,6 +2330,7 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
                      filter_alcohol, filter_medication,
                      filter_screen, filter_social,
                      filter_bleeding, filter_pain, filter_anomaly_flags,
+                     knowledge_theme, knowledge_fav_only, knowledge_store,
                      rec_date, rec_phase, rec_mood, rec_energy, rec_appetite, rec_sleep, rec_stress,
                      rec_symptoms, rec_interventions,
                      rec_caffeine, rec_exercise, rec_alcohol, rec_medication, rec_screen, rec_social,
@@ -2101,13 +2486,46 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
     risk_pred_card = create_anomaly_risk_prediction_card(next_cycle_risk)
 
     calendar = create_risk_calendar(predictions)
-    pred_card = create_prediction_card(predictions, next_cycle_risk)
-    pattern_card = create_patterns_card(patterns, symptom_analysis, lifestyle_analysis)
+    pred_card = create_prediction_card(predictions, next_cycle_risk, df)
+    pattern_card = create_patterns_card(patterns, symptom_analysis, lifestyle_analysis, df)
+
+    daily_sug = get_daily_suggestions(df)
+    sidebar_daily_sug = create_daily_suggestions_card(daily_sug)
+    daily_sug_card = create_daily_suggestions_card(daily_sug)
+    knowledge_stats = get_knowledge_statistics()
+    knowledge_coverage_card = create_knowledge_coverage_card(knowledge_stats)
+
+    today_phase = daily_sug.get('today_phase', '未知')
+    phase_care_card = create_phase_care_card(today_phase)
+
+    recent_symptoms = daily_sug.get('today_symptoms', [])
+    if rec_symptoms and isinstance(rec_symptoms, list) and len(rec_symptoms) > 0:
+        recent_symptoms = list(set(recent_symptoms + rec_symptoms))
+    symptom_panel = create_symptom_explanation_panel(recent_symptoms)
+
+    user_knowledge_data = init_knowledge_user_data()
+    matched_knowledge = daily_sug.get('suggestions', [])
+    if len(matched_knowledge) < 5:
+        all_k = match_knowledge_by_conditions(
+            phase=today_phase if today_phase != '未知' else None,
+            symptoms=recent_symptoms if recent_symptoms else None
+        )
+        existing_ids = {k['id'] for k in matched_knowledge}
+        for k in all_k:
+            if k['id'] not in existing_ids:
+                matched_knowledge.append(k)
+    theme_filter_val = knowledge_theme if knowledge_theme else "全部"
+    fav_only_val = bool(knowledge_fav_only) if knowledge_fav_only is not None else False
+    knowledge_list = create_knowledge_recommendation_list(
+        matched_knowledge, user_knowledge_data,
+        theme_filter=theme_filter_val, favorite_only=fav_only_val
+    )
 
     return status, mood_fig, energy_fig, appetite_fig, calendar, pred_card, pattern_card, \
         symptom_freq_fig, symptom_phase_fig, intervention_fig, \
         corr_fig, esm_fig, hrt_fig, pl_fig, \
-        pbm_fig, anomaly_timeline, anomaly_stats_card, medical_list, risk_pred_card
+        pbm_fig, anomaly_timeline, anomaly_stats_card, medical_list, risk_pred_card, \
+        sidebar_daily_sug, daily_sug_card, knowledge_coverage_card, phase_care_card, symptom_panel, knowledge_list
 
 
 @callback(
@@ -2124,7 +2542,7 @@ def export_data(export_summary, export_report):
     summary = generate_health_summary(df)
 
     if triggered == 'export-summary':
-        content = generate_summary_text(summary)
+        content = generate_summary_text(summary, df)
         return dict(content=content, filename='个人健康摘要.txt', type='text/plain')
 
     elif triggered == 'export-report':
@@ -2134,7 +2552,7 @@ def export_data(export_summary, export_report):
     return None
 
 
-def generate_summary_text(summary):
+def generate_summary_text(summary, df=None):
     symptom_analysis = summary.get('symptom_analysis', {})
     lifestyle_analysis = summary.get('lifestyle_analysis', {})
 
@@ -2313,6 +2731,36 @@ def generate_summary_text(summary):
             text += f"  行动建议: {r.get('action', '')}\n\n"
     else:
         text += "暂无就医提醒\n"
+
+    cycle_summary = get_cycle_knowledge_summary(df) if df is not None and len(df) > 0 else {}
+    cycle_knowledge = cycle_summary.get('cycle_knowledge', []) if cycle_summary else []
+    next_themes = cycle_summary.get('next_cycle_themes', []) if cycle_summary else []
+    user_stats = get_knowledge_statistics()
+
+    text += "\n=== 本周期重点知识提醒 ===\n"
+    if cycle_knowledge:
+        for idx, k in enumerate(cycle_knowledge[:5], 1):
+            text += f"  {idx}. [{k['theme']}] {k['title']}\n"
+            text += f"     来源: {k.get('source', '权威医学指南')}\n"
+    else:
+        text += "  暂无周期重点知识（建议增加数据记录以获得更准确的推荐）\n"
+
+    text += "\n=== 个性化照护建议来源 ===\n"
+    text += "  本报告中的健康建议基于内置知识库自动匹配生成，参考资料包括：\n"
+    text += "  - 《妇产科学》（人民卫生出版社，第9版）\n"
+    text += "  - 《中国女性经期健康指南》（中华医学会妇产科学分会）\n"
+    text += "  - 《ACOG Practice Bulletin: Premenstrual Syndrome》\n"
+    text += "  - WHO Guidelines on Menstrual Health and Hygiene\n"
+    text += "  匹配维度：经期阶段、症状标签、生活方式触发因素、异常风险等级、压力事件\n"
+    text += f"  您已阅读知识库覆盖率: {user_stats.get('coverage_rate', 0):.1f}% "
+    text += f"({user_stats.get('read_count', 0)}/{user_stats.get('total_knowledge', 0)}条)\n"
+
+    text += "\n=== 下周期建议关注的科普主题 ===\n"
+    if next_themes:
+        for idx, t in enumerate(next_themes, 1):
+            text += f"  {idx}. {t}\n"
+    else:
+        text += "  建议开始阅读知识库：经期护理、情绪管理、饮食营养等基础主题\n"
 
     text += """
 === 健康建议 ===
@@ -2586,6 +3034,43 @@ def generate_report_text(df, summary):
     else:
         text += "暂无就医提醒，周期状况良好\n"
 
+    cycle_summary = get_cycle_knowledge_summary(df) if df is not None and len(df) > 0 else {}
+    cycle_knowledge = cycle_summary.get('cycle_knowledge', []) if cycle_summary else []
+    next_themes = cycle_summary.get('next_cycle_themes', []) if cycle_summary else []
+    user_stats = get_knowledge_statistics()
+
+    text += "\n=== 本周期重点知识提醒 ===\n"
+    if cycle_knowledge:
+        for idx, k in enumerate(cycle_knowledge[:8], 1):
+            text += f"  {idx}. [{k['theme']}] {k['title']}\n"
+            text += f"     摘要: {k.get('summary', '')[:80]}...\n"
+            text += f"     来源: {k.get('source', '权威医学指南')}\n"
+    else:
+        text += "  暂无周期重点知识（建议增加数据记录以获得更准确的推荐）\n"
+
+    text += "\n=== 个性化照护建议来源 ===\n"
+    text += "  本报告中的健康建议基于内置知识库自动匹配生成，参考资料包括：\n"
+    text += "  - 《妇产科学》（人民卫生出版社，第9版）\n"
+    text += "  - 《中国女性经期健康指南》（中华医学会妇产科学分会）\n"
+    text += "  - 《ACOG Practice Bulletin: Premenstrual Syndrome》\n"
+    text += "  - WHO Guidelines on Menstrual Health and Hygiene\n"
+    text += "  匹配维度：经期阶段、症状标签、生活方式触发因素、异常风险等级、压力事件\n"
+    text += f"  您已阅读知识库覆盖率: {user_stats.get('coverage_rate', 0):.1f}% "
+    text += f"({user_stats.get('read_count', 0)}/{user_stats.get('total_knowledge', 0)}条)\n"
+
+    text += "\n=== 下周期建议关注的科普主题 ===\n"
+    if next_themes:
+        for idx, t in enumerate(next_themes, 1):
+            themed_knowledge = get_knowledge_by_theme(t)
+            if themed_knowledge:
+                text += f"  {idx}. {t}（共{len(themed_knowledge)}篇知识）\n"
+                for k in themed_knowledge[:2]:
+                    text += f"       - {k['title']}\n"
+            else:
+                text += f"  {idx}. {t}\n"
+    else:
+        text += "  建议开始阅读知识库：经期护理、情绪管理、饮食营养等基础主题\n"
+
     text += """
 
 === 健康建议 ===
@@ -2601,6 +3086,46 @@ def generate_report_text(df, summary):
 10. 建议每年进行一次常规妇科检查，携带本报告与医生充分沟通
 """
     return text
+
+
+@callback(
+    Output('knowledge-data-store', 'data'),
+    Input({'type': 'knowledge-read-btn', 'index': ALL}, 'n_clicks'),
+    prevent_initial_call=True
+)
+def handle_mark_read(n_clicks_list):
+    triggered = ctx.triggered_id
+    if triggered and isinstance(triggered, dict) and triggered.get('type') == 'knowledge-read-btn':
+        kid = triggered.get('index')
+        if kid:
+            mark_knowledge_read(kid)
+    return {'version': int(datetime.now().timestamp())}
+
+
+@callback(
+    Output('knowledge-data-store', 'data', allow_duplicate=True),
+    Input({'type': 'knowledge-fav-btn', 'index': ALL}, 'n_clicks'),
+    prevent_initial_call=True
+)
+def handle_mark_favorite(n_clicks_list):
+    triggered = ctx.triggered_id
+    if triggered and isinstance(triggered, dict) and triggered.get('type') == 'knowledge-fav-btn':
+        kid = triggered.get('index')
+        if kid:
+            mark_knowledge_favorite(kid)
+    return {'version': int(datetime.now().timestamp())}
+
+
+@callback(
+    Output({'type': 'knowledge-collapse', 'index': MATCH}, 'is_open'),
+    Input({'type': 'knowledge-toggle-btn', 'index': MATCH}, 'n_clicks'),
+    State({'type': 'knowledge-collapse', 'index': MATCH}, 'is_open'),
+    prevent_initial_call=True
+)
+def toggle_knowledge_collapse(n_clicks, is_open):
+    if n_clicks:
+        return not is_open
+    return is_open
 
 
 if __name__ == '__main__':
