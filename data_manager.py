@@ -88,6 +88,20 @@ LIFESTYLE_FIELDS = [
     'social_intensity'
 ]
 
+BLEEDING_OPTIONS = ['无', '少量', '正常', '偏多', '大量']
+BLEEDING_SCORE = {'无': 0, '少量': 1, '正常': 2, '偏多': 3, '大量': 4}
+
+PAIN_LEVEL_OPTIONS = ['无痛', '轻微', '中度', '重度', '剧烈']
+PAIN_SCORE = {'无痛': 0, '轻微': 1, '中度': 2, '重度': 3, '剧烈': 4}
+
+ANOMALY_FIELDS = [
+    'bleeding_level',
+    'pain_level',
+    'period_prolonged',
+    'has_clots',
+    'painkiller_ineffective'
+]
+
 
 def init_data():
     if not os.path.exists(DATA_FILE):
@@ -279,6 +293,45 @@ def generate_mock_data():
         symptoms_sel = [s for s in phase_symptoms if np.random.random() < 0.7]
         interventions_sel = [i for i in phase_interventions if np.random.random() < 0.6]
 
+        if current_phase == '月经期':
+            bleeding_rand = np.random.random()
+            if bleeding_rand < 0.15:
+                bleeding_level = '少量'
+            elif bleeding_rand < 0.7:
+                bleeding_level = '正常'
+            elif bleeding_rand < 0.9:
+                bleeding_level = '偏多'
+            else:
+                bleeding_level = '大量'
+
+            pain_rand = np.random.random()
+            if pain_rand < 0.1:
+                pain_level = '无痛'
+            elif pain_rand < 0.4:
+                pain_level = '轻微'
+            elif pain_rand < 0.75:
+                pain_level = '中度'
+            elif pain_rand < 0.95:
+                pain_level = '重度'
+            else:
+                pain_level = '剧烈'
+
+            period_prolonged = cycle_day > 7 and cycle_day <= period_length + 2 and np.random.random() < 0.2
+            has_clots = np.random.random() < 0.25
+            painkiller_ineffective = pain_level in ['重度', '剧烈'] and '止痛药' in interventions_sel and np.random.random() < 0.4
+        else:
+            bleeding_level = '无'
+            pain_level = '无痛'
+            period_prolonged = False
+            has_clots = False
+            painkiller_ineffective = False
+
+        if is_stress and current_phase == '月经期':
+            if np.random.random() < 0.3:
+                pain_level = '重度' if pain_level in ['无痛', '轻微', '中度'] else pain_level
+            if np.random.random() < 0.25:
+                bleeding_level = '偏多' if bleeding_level in ['少量', '正常'] else bleeding_level
+
         data.append({
             'date': date.strftime('%Y-%m-%d'),
             'phase': current_phase,
@@ -300,7 +353,12 @@ def generate_mock_data():
             'alcohol': alcohol,
             'medication': medication,
             'screen_hours': screen_hours,
-            'social_intensity': social_intensity
+            'social_intensity': social_intensity,
+            'bleeding_level': bleeding_level,
+            'pain_level': pain_level,
+            'period_prolonged': period_prolonged,
+            'has_clots': has_clots,
+            'painkiller_ineffective': painkiller_ineffective
         })
 
         cycle_day += 1
@@ -331,6 +389,13 @@ def save_record(record):
         if col not in df.columns:
             df[col] = '' if col in ['alcohol', 'medication', 'social_intensity'] else 0
 
+    for col in ANOMALY_FIELDS:
+        if col not in df.columns:
+            if col in ['bleeding_level', 'pain_level']:
+                df[col] = '无' if col == 'bleeding_level' else '无痛'
+            else:
+                df[col] = False
+
     mask = df['date'] == record_date
     if mask.any():
         idx = df.index[mask][0]
@@ -355,6 +420,14 @@ def get_data():
                 df[col] = '无' if col != 'medication' else '无'
             else:
                 df[col] = 0
+    for col in ANOMALY_FIELDS:
+        if col not in df.columns:
+            if col == 'bleeding_level':
+                df[col] = '无'
+            elif col == 'pain_level':
+                df[col] = '无痛'
+            else:
+                df[col] = False
     return df
 
 
@@ -514,6 +587,10 @@ def generate_health_summary(df):
     predictions = predict_next_cycle(df)
     symptom_analysis = get_symptom_analysis(df)
     lifestyle_analysis = get_lifestyle_analysis(df)
+    anomaly_result = detect_cycle_anomalies(df)
+    anomaly_stats = get_anomaly_statistics(anomaly_result)
+    medical_reminders = get_medical_reminders(anomaly_result, df)
+    next_cycle_risk = predict_next_cycle_anomaly_risk(anomaly_result, df)
 
     summary = {
         'total_records': len(df),
@@ -527,7 +604,11 @@ def generate_health_summary(df):
         'patterns': patterns,
         'predictions': predictions,
         'symptom_analysis': symptom_analysis,
-        'lifestyle_analysis': lifestyle_analysis
+        'lifestyle_analysis': lifestyle_analysis,
+        'anomaly_result': anomaly_result,
+        'anomaly_statistics': anomaly_stats,
+        'medical_reminders': medical_reminders,
+        'next_cycle_anomaly_risk': next_cycle_risk
     }
 
     return summary
@@ -536,7 +617,9 @@ def generate_health_summary(df):
 def filter_data(df, cycle_length_range=None, seasons=None, stress_only=False,
                 symptoms=None, caffeine_range=None, exercise_range=None,
                 alcohol_options=None, medication_options=None,
-                screen_range=None, social_options=None, phases=None):
+                screen_range=None, social_options=None, phases=None,
+                bleeding_levels=None, pain_levels=None, risk_levels=None,
+                has_clots_only=False, painkiller_ineffective_only=False):
     filtered = df.copy()
 
     if cycle_length_range:
@@ -589,6 +672,18 @@ def filter_data(df, cycle_length_range=None, seasons=None, stress_only=False,
 
     if social_options and 'social_intensity' in filtered.columns:
         filtered = filtered.loc[filtered['social_intensity'].isin(social_options)].copy()
+
+    if bleeding_levels and 'bleeding_level' in filtered.columns:
+        filtered = filtered.loc[filtered['bleeding_level'].isin(bleeding_levels)].copy()
+
+    if pain_levels and 'pain_level' in filtered.columns:
+        filtered = filtered.loc[filtered['pain_level'].isin(pain_levels)].copy()
+
+    if has_clots_only and 'has_clots' in filtered.columns:
+        filtered = filtered.loc[filtered['has_clots'] == True].copy()
+
+    if painkiller_ineffective_only and 'painkiller_ineffective' in filtered.columns:
+        filtered = filtered.loc[filtered['painkiller_ineffective'] == True].copy()
 
     return filtered.copy()
 
@@ -1025,3 +1120,493 @@ def get_lifestyle_analysis(df):
             'social_dist': social_dist
         }
     }
+
+
+def get_cycles_info(df):
+    df_sorted = df.sort_values('date').reset_index(drop=True)
+    cycles = []
+    current_cycle = None
+
+    for i, row in df_sorted.iterrows():
+        if row['phase'] == '月经期':
+            if current_cycle is None or (i > 0 and df_sorted.iloc[i-1]['phase'] != '月经期'):
+                if current_cycle is not None:
+                    cycles.append(current_cycle)
+                current_cycle = {
+                    'start_date': row['date'],
+                    'end_date': row['date'],
+                    'period_days': [row['date']],
+                    'all_days': [row['date']],
+                    'period_length': 1,
+                    'cycle_length': None,
+                    'avg_mood': row['mood_score'],
+                    'avg_energy': row['energy_level'],
+                    'avg_sleep': row['sleep_hours'],
+                    'max_pain': row.get('pain_level', '无痛'),
+                    'max_bleeding': row.get('bleeding_level', '无'),
+                    'has_clots': bool(row.get('has_clots', False)),
+                    'has_prolonged': bool(row.get('period_prolonged', False)),
+                    'painkiller_ineffective_days': 1 if row.get('painkiller_ineffective', False) else 0,
+                    'stress_days': 1 if row.get('stress_event', False) else 0,
+                    'low_mood_days': 1 if row['mood_score'] <= 1.5 else 0,
+                    'high_pain_days': 1 if PAIN_SCORE.get(row.get('pain_level', '无痛'), 0) >= 3 else 0,
+                    'insomnia_days': 1 if '失眠' in parse_list_field(row.get('symptoms', '')) else 0,
+                    'anomalies': []
+                }
+            else:
+                current_cycle['end_date'] = row['date']
+                current_cycle['period_days'].append(row['date'])
+                current_cycle['all_days'].append(row['date'])
+                current_cycle['period_length'] += 1
+                current_cycle['avg_mood'] = (current_cycle['avg_mood'] * (len(current_cycle['all_days']) - 1) + row['mood_score']) / len(current_cycle['all_days'])
+                current_cycle['avg_energy'] = (current_cycle['avg_energy'] * (len(current_cycle['all_days']) - 1) + row['energy_level']) / len(current_cycle['all_days'])
+                current_cycle['avg_sleep'] = (current_cycle['avg_sleep'] * (len(current_cycle['all_days']) - 1) + row['sleep_hours']) / len(current_cycle['all_days'])
+                if PAIN_SCORE.get(row.get('pain_level', '无痛'), 0) > PAIN_SCORE.get(current_cycle['max_pain'], 0):
+                    current_cycle['max_pain'] = row.get('pain_level', '无痛')
+                if BLEEDING_SCORE.get(row.get('bleeding_level', '无'), 0) > BLEEDING_SCORE.get(current_cycle['max_bleeding'], 0):
+                    current_cycle['max_bleeding'] = row.get('bleeding_level', '无')
+                if row.get('has_clots', False):
+                    current_cycle['has_clots'] = True
+                if row.get('period_prolonged', False):
+                    current_cycle['has_prolonged'] = True
+                if row.get('painkiller_ineffective', False):
+                    current_cycle['painkiller_ineffective_days'] += 1
+                if row.get('stress_event', False):
+                    current_cycle['stress_days'] += 1
+                if row['mood_score'] <= 1.5:
+                    current_cycle['low_mood_days'] += 1
+                if PAIN_SCORE.get(row.get('pain_level', '无痛'), 0) >= 3:
+                    current_cycle['high_pain_days'] += 1
+                if '失眠' in parse_list_field(row.get('symptoms', '')):
+                    current_cycle['insomnia_days'] += 1
+        elif current_cycle is not None:
+            current_cycle['all_days'].append(row['date'])
+            current_cycle['avg_mood'] = (current_cycle['avg_mood'] * (len(current_cycle['all_days']) - 1) + row['mood_score']) / len(current_cycle['all_days'])
+            current_cycle['avg_energy'] = (current_cycle['avg_energy'] * (len(current_cycle['all_days']) - 1) + row['energy_level']) / len(current_cycle['all_days'])
+            current_cycle['avg_sleep'] = (current_cycle['avg_sleep'] * (len(current_cycle['all_days']) - 1) + row['sleep_hours']) / len(current_cycle['all_days'])
+            if row.get('stress_event', False):
+                current_cycle['stress_days'] += 1
+            if row['mood_score'] <= 1.5:
+                current_cycle['low_mood_days'] += 1
+            if '失眠' in parse_list_field(row.get('symptoms', '')):
+                current_cycle['insomnia_days'] += 1
+
+    if current_cycle is not None:
+        cycles.append(current_cycle)
+
+    for i in range(len(cycles)):
+        if i < len(cycles) - 1:
+            cycles[i]['cycle_length'] = len(cycles[i]['all_days'])
+        else:
+            cycles[i]['cycle_length'] = len(cycles[i]['all_days']) if len(cycles[i]['all_days']) > 5 else None
+
+    return cycles
+
+
+def detect_cycle_anomalies(df):
+    cycles = get_cycles_info(df)
+    anomaly_events = []
+    risk_patterns = []
+
+    if not cycles:
+        return {'cycles': cycles, 'anomaly_events': anomaly_events, 'risk_patterns': risk_patterns}
+
+    cycle_lengths = [c['cycle_length'] for c in cycles if c['cycle_length'] is not None]
+    period_lengths = [c['period_length'] for c in cycles]
+
+    avg_cycle_length = np.mean(cycle_lengths) if cycle_lengths else 28
+    avg_period_length = np.mean(period_lengths) if period_lengths else 5
+
+    for cycle in cycles:
+        cycle_anomalies = []
+        cycle_date_str = cycle['start_date'].strftime('%Y-%m-%d') if hasattr(cycle['start_date'], 'strftime') else str(cycle['start_date'])
+
+        if cycle['cycle_length'] is not None:
+            if cycle['cycle_length'] < 21:
+                anomaly = {
+                    'type': '周期过短',
+                    'severity': '高' if cycle['cycle_length'] < 18 else '中',
+                    'description': f"周期仅 {cycle['cycle_length']} 天（正常21-35天）",
+                    'date': cycle_date_str,
+                    'value': cycle['cycle_length']
+                }
+                cycle_anomalies.append(anomaly)
+                anomaly_events.append(anomaly)
+            elif cycle['cycle_length'] > 35:
+                anomaly = {
+                    'type': '周期过长',
+                    'severity': '高' if cycle['cycle_length'] > 42 else '中',
+                    'description': f"周期长达 {cycle['cycle_length']} 天（正常21-35天）",
+                    'date': cycle_date_str,
+                    'value': cycle['cycle_length']
+                }
+                cycle_anomalies.append(anomaly)
+                anomaly_events.append(anomaly)
+
+        if cycle['period_length'] > 8:
+            anomaly = {
+                'type': '经期持续时间异常延长',
+                'severity': '高' if cycle['period_length'] > 10 else '中',
+                'description': f"经期长达 {cycle['period_length']} 天（正常3-8天）",
+                'date': cycle_date_str,
+                'value': cycle['period_length']
+            }
+            cycle_anomalies.append(anomaly)
+            anomaly_events.append(anomaly)
+        elif cycle['period_length'] < 2:
+            anomaly = {
+                'type': '经期过短',
+                'severity': '中',
+                'description': f"经期仅 {cycle['period_length']} 天（正常3-8天）",
+                'date': cycle_date_str,
+                'value': cycle['period_length']
+            }
+            cycle_anomalies.append(anomaly)
+            anomaly_events.append(anomaly)
+
+        if cycle['has_clots']:
+            anomaly = {
+                'type': '出现血块',
+                'severity': '中',
+                'description': '本周期出现血块，建议关注出血量和血块大小',
+                'date': cycle_date_str,
+                'value': None
+            }
+            cycle_anomalies.append(anomaly)
+            anomaly_events.append(anomaly)
+
+        if cycle['max_bleeding'] in ['偏多', '大量']:
+            anomaly = {
+                'type': '出血量异常',
+                'severity': '高' if cycle['max_bleeding'] == '大量' else '中',
+                'description': f"最高出血量为「{cycle['max_bleeding']}」",
+                'date': cycle_date_str,
+                'value': cycle['max_bleeding']
+            }
+            cycle_anomalies.append(anomaly)
+            anomaly_events.append(anomaly)
+
+        if PAIN_SCORE.get(cycle['max_pain'], 0) >= 3:
+            anomaly = {
+                'type': '疼痛等级异常',
+                'severity': '高' if cycle['max_pain'] == '剧烈' else '中',
+                'description': f"最高疼痛等级为「{cycle['max_pain']}」",
+                'date': cycle_date_str,
+                'value': cycle['max_pain']
+            }
+            cycle_anomalies.append(anomaly)
+            anomaly_events.append(anomaly)
+
+        if cycle['painkiller_ineffective_days'] >= 1:
+            anomaly = {
+                'type': '止痛药无效',
+                'severity': '高',
+                'description': f"服用止痛药后仍有 {cycle['painkiller_ineffective_days']} 天无缓解",
+                'date': cycle_date_str,
+                'value': cycle['painkiller_ineffective_days']
+            }
+            cycle_anomalies.append(anomaly)
+            anomaly_events.append(anomaly)
+
+        if cycle['low_mood_days'] >= 3 and cycle['high_pain_days'] >= 2:
+            pattern = {
+                'type': '低情绪叠加高疼痛',
+                'severity': '高',
+                'description': f"低情绪({cycle['low_mood_days']}天)与高疼痛({cycle['high_pain_days']}天)同时出现",
+                'date': cycle_date_str,
+                'observation_window': '持续观察情绪-疼痛联动变化'
+            }
+            risk_patterns.append(pattern)
+            anomaly_events.append(pattern)
+
+        if cycle['insomnia_days'] >= 3 and cycle['stress_days'] >= 2:
+            pattern = {
+                'type': '频繁失眠叠加高压力',
+                'severity': '高',
+                'description': f"失眠({cycle['insomnia_days']}天)与压力事件({cycle['stress_days']}天)同时出现",
+                'date': cycle_date_str,
+                'observation_window': '关注睡眠质量和压力管理'
+            }
+            risk_patterns.append(pattern)
+            anomaly_events.append(pattern)
+
+        cycle['anomalies'] = cycle_anomalies
+        cycle['risk_level'] = '高' if any(a['severity'] == '高' for a in cycle_anomalies) else ('中' if any(a['severity'] == '中' for a in cycle_anomalies) else '低')
+
+    anomaly_events.sort(key=lambda x: x['date'], reverse=True)
+
+    return {
+        'cycles': cycles,
+        'anomaly_events': anomaly_events,
+        'risk_patterns': risk_patterns,
+        'avg_cycle_length': round(avg_cycle_length, 1),
+        'avg_period_length': round(avg_period_length, 1)
+    }
+
+
+def get_anomaly_statistics(anomaly_result):
+    cycles = anomaly_result.get('cycles', [])
+    events = anomaly_result.get('anomaly_events', [])
+
+    total_cycles = len(cycles)
+    abnormal_cycles = [c for c in cycles if c['risk_level'] in ['高', '中']]
+    high_risk_cycles = [c for c in cycles if c['risk_level'] == '高']
+    normal_cycles = [c for c in cycles if c['risk_level'] == '低']
+
+    type_counts = {}
+    for e in events:
+        t = e['type']
+        type_counts[t] = type_counts.get(t, 0) + 1
+
+    return {
+        'total_cycles': total_cycles,
+        'abnormal_cycle_count': len(abnormal_cycles),
+        'abnormal_cycle_ratio': round(len(abnormal_cycles) / total_cycles * 100, 1) if total_cycles > 0 else 0,
+        'high_risk_count': len(high_risk_cycles),
+        'high_risk_ratio': round(len(high_risk_cycles) / total_cycles * 100, 1) if total_cycles > 0 else 0,
+        'normal_cycle_count': len(normal_cycles),
+        'type_distribution': type_counts,
+        'avg_cycle_length': anomaly_result.get('avg_cycle_length', 0),
+        'avg_period_length': anomaly_result.get('avg_period_length', 0)
+    }
+
+
+def get_medical_reminders(anomaly_result, df):
+    reminders = []
+    cycles = anomaly_result.get('cycles', [])
+    events = anomaly_result.get('anomaly_events', [])
+
+    if not cycles:
+        return reminders
+
+    recent_cycles = cycles[-3:] if len(cycles) >= 3 else cycles
+
+    consecutive_high = 0
+    for c in reversed(cycles):
+        if c['risk_level'] == '高':
+            consecutive_high += 1
+        else:
+            break
+
+    if consecutive_high >= 2:
+        reminders.append({
+            'priority': '紧急',
+            'icon': 'fa-ambulance',
+            'color': 'danger',
+            'title': f'连续{consecutive_high}个周期高风险',
+            'description': '建议尽快就医进行妇科检查，排查子宫内膜异位症、子宫肌瘤等问题',
+            'action': '预约妇科门诊'
+        })
+
+    heavy_bleeding_count = sum(1 for e in events if e['type'] == '出血量异常' and e.get('value') == '大量')
+    if heavy_bleeding_count >= 2:
+        reminders.append({
+            'priority': '高',
+            'icon': 'fa-tint',
+            'color': 'danger',
+            'title': f'反复大量出血（{heavy_bleeding_count}次）',
+            'description': '可能存在内分泌失调或器质性病变，建议检查激素水平和B超',
+            'action': '检查血常规+B超'
+        })
+
+    painkiller_fail_count = sum(1 for e in events if e['type'] == '止痛药无效')
+    if painkiller_fail_count >= 2:
+        reminders.append({
+            'priority': '高',
+            'icon': 'fa-pills',
+            'color': 'warning',
+            'title': f'止痛药多次无效（{painkiller_fail_count}次）',
+            'description': '可能存在继发性痛经，建议排查病因并调整用药方案',
+            'action': '咨询医生调整镇痛方案'
+        })
+
+    prolonged_count = sum(1 for e in events if e['type'] == '经期持续时间异常延长')
+    if prolonged_count >= 1:
+        reminders.append({
+            'priority': '中',
+            'icon': 'fa-clock',
+            'color': 'warning',
+            'title': f'经期延长（{prolonged_count}次）',
+            'description': '经期超过8天可能提示黄体功能异常或其他妇科问题',
+            'action': '观察并记录下次经期持续时间'
+        })
+
+    cycle_irregular = 0
+    for c in cycles:
+        if c['cycle_length'] is not None and (c['cycle_length'] < 21 or c['cycle_length'] > 35):
+            cycle_irregular += 1
+    if cycle_irregular >= 2:
+        reminders.append({
+            'priority': '中',
+            'icon': 'fa-calendar-times',
+            'color': 'warning',
+            'title': f'周期不规律（{cycle_irregular}次）',
+            'description': '周期长度波动较大，建议记录基础体温并评估激素水平',
+            'action': '记录基础体温，必要时检查性激素六项'
+        })
+
+    clot_count = sum(1 for e in events if e['type'] == '出现血块')
+    if clot_count >= 3:
+        reminders.append({
+            'priority': '中',
+            'icon': 'fa-droplet',
+            'color': 'warning',
+            'title': f'频繁出现血块（{clot_count}次）',
+            'description': '大块或频繁血块可能与月经量过多相关，建议就医评估',
+            'action': '注意血块大小和数量变化'
+        })
+
+    low_mood_pain = sum(1 for e in events if e['type'] == '低情绪叠加高疼痛')
+    if low_mood_pain >= 1:
+        reminders.append({
+            'priority': '中',
+            'icon': 'fa-heart-broken',
+            'color': 'info',
+            'title': f'情绪-疼痛联动风险（{low_mood_pain}次）',
+            'description': '低情绪与高疼痛同时出现，建议关注心理健康与疼痛管理的协同干预',
+            'action': '尝试心理疏导+疼痛管理联合方案'
+        })
+
+    insomnia_stress = sum(1 for e in events if e['type'] == '频繁失眠叠加高压力')
+    if insomnia_stress >= 1:
+        reminders.append({
+            'priority': '中',
+            'icon': 'fa-moon',
+            'color': 'info',
+            'title': f'睡眠-压力联动风险（{insomnia_stress}次）',
+            'description': '失眠与压力事件并存，建议优先改善睡眠质量和压力管理',
+            'action': '建立规律作息，尝试睡前放松练习'
+        })
+
+    if not reminders:
+        reminders.append({
+            'priority': '常规',
+            'icon': 'fa-check-circle',
+            'color': 'success',
+            'title': '周期状况良好',
+            'description': '近期未发现显著异常，继续保持健康生活方式和规律记录',
+            'action': '建议每年进行一次常规妇科检查'
+        })
+
+    return reminders
+
+
+def predict_next_cycle_anomaly_risk(anomaly_result, df):
+    cycles = anomaly_result.get('cycles', [])
+    if not cycles:
+        return {
+            'overall_risk': '低',
+            'risk_factors': [],
+            'observation_window': '数据不足，建议继续记录',
+            'suggestions': ['继续保持规律记录']
+        }
+
+    recent_cycles = cycles[-3:] if len(cycles) >= 3 else cycles
+    risk_scores = []
+    risk_factors = []
+
+    for c in recent_cycles:
+        if c['risk_level'] == '高':
+            risk_scores.append(3)
+        elif c['risk_level'] == '中':
+            risk_scores.append(2)
+        else:
+            risk_scores.append(1)
+
+    avg_risk = np.mean(risk_scores) if risk_scores else 1
+
+    last_cycle = cycles[-1]
+
+    if last_cycle.get('cycle_length') is not None:
+        if last_cycle['cycle_length'] < 21 or last_cycle['cycle_length'] > 35:
+            risk_factors.append('上周期长度异常')
+    if last_cycle['period_length'] > 8:
+        risk_factors.append('上周期经期延长')
+    if last_cycle['max_bleeding'] in ['偏多', '大量']:
+        risk_factors.append('上周期出血量偏多')
+    if PAIN_SCORE.get(last_cycle.get('max_pain', '无痛'), 0) >= 3:
+        risk_factors.append('上周期疼痛等级较高')
+    if last_cycle['has_clots']:
+        risk_factors.append('上周期出现血块')
+    if last_cycle['painkiller_ineffective_days'] > 0:
+        risk_factors.append('上周期止痛药效果不佳')
+    if last_cycle['stress_days'] >= 3:
+        risk_factors.append('近期压力事件较多')
+    if last_cycle['low_mood_days'] >= 3:
+        risk_factors.append('近期低情绪天数较多')
+    if last_cycle['insomnia_days'] >= 3:
+        risk_factors.append('近期失眠频繁')
+
+    if avg_risk >= 2.5 or len(risk_factors) >= 3:
+        overall_risk = '高'
+    elif avg_risk >= 1.8 or len(risk_factors) >= 1:
+        overall_risk = '中'
+    else:
+        overall_risk = '低'
+
+    suggestions = []
+    if overall_risk in ['高', '中']:
+        if '上周期出血量偏多' in risk_factors or '上周期疼痛等级较高' in risk_factors:
+            suggestions.append('经期前3天开始准备热敷和备用止痛药')
+        if '上周期经期延长' in risk_factors:
+            suggestions.append('注意观察本次经期持续时间，超过8天及时就医')
+        if '近期压力事件较多' in risk_factors or '近期失眠频繁' in risk_factors:
+            suggestions.append('优先保证7-8小时睡眠，减少屏幕时间，尝试冥想放松')
+        if '近期低情绪天数较多' in risk_factors:
+            suggestions.append('经前期增加轻度运动和社交活动，减少咖啡因摄入')
+        if '上周期出现血块' in risk_factors:
+            suggestions.append('注意保暖，避免生冷食物，观察血块大小变化')
+        if overall_risk == '高':
+            suggestions.append('建议提前预约妇科检查，携带异常记录与医生沟通')
+
+    if not suggestions:
+        suggestions = [
+            '保持规律作息，均衡饮食',
+            '适度运动，经前期避免高强度运动',
+            '注意保暖，经期避免生冷刺激'
+        ]
+
+    pred = predict_next_cycle(df)
+    observation_window = (
+        f"重点观察窗口: {pred.get('pms_start', 'N/A')} ~ {pred.get('next_period_end', 'N/A')}\n"
+        f"（经前期+月经期，关注疼痛、出血量、情绪变化）"
+    )
+
+    return {
+        'overall_risk': overall_risk,
+        'risk_score': round(avg_risk, 2),
+        'risk_factors': risk_factors,
+        'observation_window': observation_window,
+        'suggestions': suggestions,
+        'predicted_dates': {
+            'pms_start': pred.get('pms_start'),
+            'next_period_start': pred.get('next_period_start'),
+            'next_period_end': pred.get('next_period_end'),
+            'next_ovulation': pred.get('next_ovulation')
+        }
+    }
+
+
+def get_pain_bleeding_mood_data(df):
+    df_sorted = df.sort_values('date').reset_index(drop=True)
+    result = []
+
+    for _, row in df_sorted.iterrows():
+        pain_score = PAIN_SCORE.get(row.get('pain_level', '无痛'), 0)
+        bleeding_score = BLEEDING_SCORE.get(row.get('bleeding_level', '无'), 0)
+        result.append({
+            'date': row['date'],
+            'phase': row['phase'],
+            'mood_score': row['mood_score'],
+            'pain_score': pain_score,
+            'pain_label': row.get('pain_level', '无痛'),
+            'bleeding_score': bleeding_score,
+            'bleeding_label': row.get('bleeding_level', '无'),
+            'stress_event': row.get('stress_event', False),
+            'has_clots': bool(row.get('has_clots', False)),
+            'painkiller_ineffective': bool(row.get('painkiller_ineffective', False)),
+            'symptoms': parse_list_field(row.get('symptoms', ''))
+        })
+
+    return pd.DataFrame(result)
+

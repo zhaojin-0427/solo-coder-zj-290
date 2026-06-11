@@ -15,10 +15,14 @@ from data_manager import (
     PHASE_OPTIONS, MOOD_OPTIONS, ENERGY_OPTIONS, APPETITE_OPTIONS,
     SYMPTOM_OPTIONS, INTERVENTION_OPTIONS,
     ALCOHOL_OPTIONS, MEDICATION_OPTIONS, SOCIAL_OPTIONS,
+    BLEEDING_OPTIONS, PAIN_LEVEL_OPTIONS,
     get_season, get_symptom_frequency, get_symptom_by_phase,
     get_intervention_effectiveness, get_symptom_analysis, parse_list_field,
     get_lifestyle_analysis, get_lifestyle_correlation_matrix,
-    get_lifestyle_phase_distribution, detect_lifestyle_triggers
+    get_lifestyle_phase_distribution, detect_lifestyle_triggers,
+    detect_cycle_anomalies, get_anomaly_statistics, get_medical_reminders,
+    predict_next_cycle_anomaly_risk, get_pain_bleeding_mood_data,
+    BLEEDING_SCORE, PAIN_SCORE
 )
 
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
@@ -593,7 +597,351 @@ def create_risk_calendar(predictions):
     return calendar_table
 
 
-def create_prediction_card(predictions):
+def create_pain_bleeding_mood_chart(pbm_df):
+    if len(pbm_df) < 3:
+        fig = go.Figure()
+        fig.update_layout(
+            title=dict(text='疼痛-出血量-情绪联动图', font=dict(size=16)),
+            height=380,
+            plot_bgcolor='white',
+            paper_bgcolor='white',
+            annotations=[dict(text='暂无足够数据', x=0.5, y=0.5, showarrow=False, font=dict(size=16, color='gray'), xref='paper', yref='paper')]
+        )
+        return fig
+
+    fig = go.Figure()
+
+    phase_colors = [PHASE_COLORS.get(p, '#CCCCCC') for p in pbm_df['phase']]
+
+    fig.add_trace(go.Scatter(
+        x=pbm_df['date'],
+        y=pbm_df['mood_score'],
+        mode='lines+markers',
+        name='情绪评分',
+        yaxis='y',
+        line=dict(color='#E74C3C', width=2),
+        marker=dict(size=6, color=phase_colors, line=dict(color='white', width=1)),
+        hovertemplate='%{x|%Y-%m-%d}<br>情绪: %{y:.1f}<br>阶段: %{text}',
+        text=pbm_df['phase']
+    ))
+
+    fig.add_trace(go.Bar(
+        x=pbm_df['date'],
+        y=pbm_df['pain_score'],
+        name='疼痛等级',
+        marker_color='rgba(155, 89, 182, 0.5)',
+        yaxis='y2',
+        hovertemplate='%{x|%Y-%m-%d}<br>疼痛: %{text}',
+        text=pbm_df['pain_label'],
+        opacity=0.6
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=pbm_df['date'],
+        y=pbm_df['bleeding_score'],
+        mode='lines+markers',
+        name='出血量',
+        line=dict(color='#3498DB', width=2, dash='dot'),
+        marker=dict(size=6, symbol='square'),
+        yaxis='y3',
+        hovertemplate='%{x|%Y-%m-%d}<br>出血量: %{text}',
+        text=pbm_df['bleeding_label']
+    ))
+
+    clot_dates = pbm_df[pbm_df['has_clots'] == True]['date']
+    if len(clot_dates) > 0:
+        fig.add_trace(go.Scatter(
+            x=clot_dates,
+            y=[pbm_df['mood_score'].max() + 0.3] * len(clot_dates),
+            mode='markers',
+            name='出现血块',
+            marker=dict(symbol='triangle-up', size=10, color='#E67E22'),
+            hovertemplate='%{x|%Y-%m-%d}<br>出现血块',
+            yaxis='y'
+        ))
+
+    fig.update_layout(
+        title=dict(text='疼痛-出血量-情绪联动图', font=dict(size=16)),
+        xaxis=dict(title='日期', gridcolor='rgba(0,0,0,0.08)', domain=[0.08, 1]),
+        yaxis=dict(
+            title='情绪评分',
+            range=[0, 5.5],
+            gridcolor='rgba(0,0,0,0.08)',
+            color='#E74C3C'
+        ),
+        yaxis2=dict(
+            title='疼痛等级',
+            range=[0, 4.5],
+            overlaying='y',
+            side='left',
+            position=0,
+            showgrid=False,
+            color='#9B59B6'
+        ),
+        yaxis3=dict(
+            title='出血量',
+            range=[0, 4.5],
+            overlaying='y',
+            side='right',
+            showgrid=False,
+            color='#3498DB'
+        ),
+        legend=dict(orientation='h', yanchor='bottom', y=-0.25, xanchor='center', x=0.5),
+        height=380,
+        margin=dict(l=10, r=60, t=60, b=100),
+        plot_bgcolor='white',
+        paper_bgcolor='white'
+    )
+
+    return fig
+
+
+def create_anomaly_timeline(anomaly_result):
+    events = anomaly_result.get('anomaly_events', [])
+    if not events:
+        return html.Div([
+            html.I(className="fas fa-info-circle text-info me-2"),
+            html.Small("暂无异常事件记录，继续保持规律记录", className="text-muted")
+        ], className="p-4 text-center")
+
+    recent_events = events[:15]
+
+    timeline_items = []
+    for event in recent_events:
+        severity_color = {
+            '高': 'danger',
+            '中': 'warning',
+            '低': 'info'
+        }.get(event.get('severity', '中'), 'secondary')
+
+        icon_map = {
+            '周期过短': 'fa-calendar-minus',
+            '周期过长': 'fa-calendar-plus',
+            '经期持续时间异常延长': 'fa-clock',
+            '经期过短': 'fa-hourglass-half',
+            '出现血块': 'fa-droplet',
+            '出血量异常': 'fa-tint',
+            '疼痛等级异常': 'fa-bolt',
+            '止痛药无效': 'fa-pills',
+            '低情绪叠加高疼痛': 'fa-heart-broken',
+            '频繁失眠叠加高压力': 'fa-moon'
+        }
+
+        icon = icon_map.get(event['type'], 'fa-exclamation-triangle')
+
+        timeline_items.append(
+            html.Div([
+                html.Div([
+                    html.I(className=f"fas {icon} text-white"),
+                ], className=f"bg-{severity_color} rounded-circle d-flex align-items-center justify-content-center me-3",
+                   style={'width': '36px', 'height': '36px', 'flexShrink': '0'}),
+                html.Div([
+                    html.Div([
+                        html.Strong(event['type'], className=f"text-{severity_color}"),
+                        html.Small(f" {event['date']}", className="text-muted ms-2")
+                    ]),
+                    html.Small(event['description'], className="text-muted d-block mt-1")
+                ], className="flex-grow-1")
+            ], className="d-flex align-items-start mb-3")
+        )
+
+    return html.Div(timeline_items, style={'maxHeight': '400px', 'overflowY': 'auto'})
+
+
+def create_anomaly_stats_card(anomaly_stats):
+    total = anomaly_stats.get('total_cycles', 0)
+    abnormal = anomaly_stats.get('abnormal_cycle_count', 0)
+    abnormal_ratio = anomaly_stats.get('abnormal_cycle_ratio', 0)
+    high_risk = anomaly_stats.get('high_risk_count', 0)
+    high_risk_ratio = anomaly_stats.get('high_risk_ratio', 0)
+    normal = anomaly_stats.get('normal_cycle_count', 0)
+    avg_cycle = anomaly_stats.get('avg_cycle_length', 0)
+    avg_period = anomaly_stats.get('avg_period_length', 0)
+
+    type_dist = anomaly_stats.get('type_distribution', {})
+    type_items = []
+    for t, c in sorted(type_dist.items(), key=lambda x: -x[1])[:5]:
+        type_items.append(
+            html.Div([
+                html.Span(f"{t}: ", className="text-muted small"),
+                html.Strong(f"{c}次", className="text-danger small")
+            ], className="mb-1")
+        )
+
+    card = dbc.Card([
+        dbc.CardHeader([
+            html.H5([
+                html.I(className="fas fa-chart-pie text-warning me-2"),
+                "异常周期统计"
+            ], className="mb-0")
+        ]),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.Div([
+                        html.Div(str(total), className="display-6 text-primary"),
+                        html.Small("总周期数", className="text-muted d-block")
+                    ], className="text-center p-2 bg-light rounded")
+                ], xs=4),
+                dbc.Col([
+                    html.Div([
+                        html.Div(f"{abnormal_ratio}%", className="display-6 text-warning"),
+                        html.Small(f"异常占比({abnormal}个)", className="text-muted d-block")
+                    ], className="text-center p-2 bg-light rounded")
+                ], xs=4),
+                dbc.Col([
+                    html.Div([
+                        html.Div(f"{high_risk_ratio}%", className="display-6 text-danger"),
+                        html.Small(f"高风险({high_risk}个)", className="text-muted d-block")
+                    ], className="text-center p-2 bg-light rounded")
+                ], xs=4)
+            ], className="mb-3"),
+            html.Hr(),
+            dbc.Row([
+                dbc.Col([
+                    html.Div([
+                        html.I(className="fas fa-calendar-alt text-info me-1"),
+                        html.Small("平均周期长度: "),
+                        html.Strong(f"{avg_cycle}天")
+                    ], className="mb-2")
+                ], xs=6),
+                dbc.Col([
+                    html.Div([
+                        html.I(className="fas fa-hourglass-half text-info me-1"),
+                        html.Small("平均经期长度: "),
+                        html.Strong(f"{avg_period}天")
+                    ], className="mb-2")
+                ], xs=6)
+            ]),
+            html.Hr(),
+            html.Div([
+                html.Strong("异常类型分布:", className="small d-block mb-2"),
+                html.Div(type_items if type_items else html.Small("暂无异常", className="text-muted"))
+            ])
+        ])
+    ], className="h-100")
+
+    return card
+
+
+def create_medical_reminders_list(reminders):
+    if not reminders:
+        return html.Div([
+            html.I(className="fas fa-info-circle text-info me-2"),
+            html.Small("暂无就医提醒", className="text-muted")
+        ], className="p-4 text-center")
+
+    cards = []
+    for r in reminders:
+        color = r.get('color', 'primary')
+        priority_map = {'紧急': 'bg-danger', '高': 'bg-warning', '中': 'bg-info', '常规': 'bg-success'}
+        priority_bg = priority_map.get(r.get('priority', '常规'), 'bg-secondary')
+
+        cards.append(
+            dbc.Card([
+                dbc.CardBody([
+                    html.Div([
+                        html.Div([
+                            html.I(className=f"fas {r.get('icon', 'fa-stethoscope')} text-white"),
+                        ], className=f"{priority_bg} rounded-circle d-flex align-items-center justify-content-center me-3 flex-shrink-0",
+                           style={'width': '40px', 'height': '40px'}),
+                        html.Div([
+                            html.Div([
+                                html.Strong(r['title']),
+                                html.Span(f" [{r.get('priority', '常规')}]", className=f"text-{color} ms-1 small")
+                            ]),
+                            html.Small(r['description'], className="text-muted d-block mt-1"),
+                            html.Div([
+                                html.I(className="fas fa-arrow-right text-primary me-1 mt-2"),
+                                html.Small(r.get('action', ''), className="text-primary fw-bold")
+                            ], className="mt-1")
+                        ], className="flex-grow-1")
+                    ], className="d-flex align-items-start")
+                ])
+            ], className=f"mb-3 border-start border-4 border-{color}")
+        )
+
+    return html.Div(cards, style={'maxHeight': '400px', 'overflowY': 'auto'})
+
+
+def create_anomaly_risk_prediction_card(risk_prediction):
+    overall_risk = risk_prediction.get('overall_risk', '低')
+    risk_score = risk_prediction.get('risk_score', 1.0)
+    risk_factors = risk_prediction.get('risk_factors', [])
+    observation_window = risk_prediction.get('observation_window', '')
+    suggestions = risk_prediction.get('suggestions', [])
+
+    risk_color = RISK_COLORS.get(overall_risk, '#CCCCCC')
+    risk_text_color = 'danger' if overall_risk == '高' else ('warning' if overall_risk == '中' else 'success')
+
+    factors_items = []
+    if risk_factors:
+        for f in risk_factors:
+            factors_items.append(
+                html.Div([
+                    html.I(className="fas fa-exclamation-triangle text-warning me-1"),
+                    html.Small(f, className="text-muted")
+                ], className="mb-1")
+            )
+
+    suggestions_items = []
+    for s in suggestions:
+        suggestions_items.append(
+            html.Div([
+                html.I(className="fas fa-lightbulb text-info me-1"),
+                html.Small(s, className="text-muted")
+            ], className="mb-2")
+        )
+
+    card = dbc.Card([
+        dbc.CardHeader([
+            html.H5([
+                html.I(className="fas fa-shield-alt me-2"),
+                "下周期异常风险预测"
+            ], className="mb-0")
+        ]),
+        dbc.CardBody([
+            html.Div([
+                html.Div([
+                    html.Div(overall_risk + "风险",
+                             className=f"display-6 text-center text-{risk_text_color} fw-bold",
+                             style={'color': risk_color}),
+                    html.Div([
+                        html.Div([
+                            html.Div(style={
+                                'width': f'{min(risk_score / 3 * 100, 100)}%',
+                                'height': '8px',
+                                'backgroundColor': risk_color,
+                                'borderRadius': '4px'
+                            })
+                        ], className="w-100 bg-light rounded", style={'height': '8px'})
+                    ], className="mt-2 mb-2"),
+                    html.Small(f"风险评分: {risk_score}/3.0", className="text-muted d-block text-center")
+                ], className="mb-3 p-3 bg-light rounded")
+            ]),
+            html.Hr(),
+            html.Div([
+                html.Strong("风险触发因素:", className="small d-block mb-2"),
+                html.Div(factors_items if factors_items else html.Small("未发现显著风险因素", className="text-success"))
+            ], className="mb-3"),
+            html.Hr(),
+            html.Div([
+                html.Strong("建议观察窗口:", className="small d-block mb-2"),
+                html.Pre(observation_window, className="small text-muted bg-white p-2 rounded border-0",
+                         style={'whiteSpace': 'pre-wrap', 'fontFamily': 'inherit'})
+            ], className="mb-3"),
+            html.Hr(),
+            html.Div([
+                html.Strong("健康建议:", className="small d-block mb-2"),
+                html.Div(suggestions_items)
+            ])
+        ])
+    ], className="h-100")
+
+    return card
+
+
+def create_prediction_card(predictions, risk_prediction=None):
     lifestyle_alerts = []
     reminders = predictions.get('lifestyle_risk_reminders', [])
     if reminders:
@@ -1038,6 +1386,47 @@ sidebar = dbc.Col([
 
                 html.Div([
                     html.H6([
+                        html.I(className="fas fa-heartbeat text-danger me-2"),
+                        "经期异常追踪"
+                    ], className="text-danger mb-3"),
+
+                    html.Div([
+                        dbc.Label("出血量"),
+                        dcc.Dropdown(
+                            id='record-bleeding',
+                            options=[{'label': b, 'value': b} for b in BLEEDING_OPTIONS],
+                            value='无',
+                            clearable=False
+                        )
+                    ], className="mb-3"),
+
+                    html.Div([
+                        dbc.Label("疼痛等级"),
+                        dcc.Dropdown(
+                            id='record-pain',
+                            options=[{'label': p, 'value': p} for p in PAIN_LEVEL_OPTIONS],
+                            value='无痛',
+                            clearable=False
+                        )
+                    ], className="mb-3"),
+
+                    html.Div([
+                        dbc.Checklist(
+                            options=[
+                                {"label": "经期异常延长", "value": True},
+                                {"label": "出现血块", "value": True},
+                                {"label": "服用止痛药后仍无缓解", "value": True}
+                            ],
+                            value=[],
+                            id='record-anomaly-flags',
+                            className="ms-2"
+                        )
+                    ], className="mb-3"),
+
+                ], className="lifestyle-section", style={'borderTop': '2px dashed #E74C3C', 'paddingTop': '1rem', 'marginTop': '0.5rem'}),
+
+                html.Div([
+                    html.H6([
                         html.I(className="fas fa-leaf text-success me-2"),
                         "生活方式记录"
                     ], className="text-success mb-3"),
@@ -1282,6 +1671,50 @@ main_content = dbc.Col([
                         placeholder="任选..."
                     )
                 ], xs=12, sm=6, md=3),
+            ], className="g-2 mb-2"),
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("出血量", className="small mb-1"),
+                    dcc.Dropdown(
+                        id='filter-bleeding',
+                        options=[{'label': b, 'value': b} for b in BLEEDING_OPTIONS if b != '无'],
+                        value=[],
+                        multi=True,
+                        clearable=True,
+                        placeholder="任选..."
+                    )
+                ], xs=12, sm=6, md=3),
+                dbc.Col([
+                    dbc.Label("疼痛等级", className="small mb-1"),
+                    dcc.Dropdown(
+                        id='filter-pain',
+                        options=[{'label': p, 'value': p} for p in PAIN_LEVEL_OPTIONS if p != '无痛'],
+                        value=[],
+                        multi=True,
+                        clearable=True,
+                        placeholder="任选..."
+                    )
+                ], xs=12, sm=6, md=3),
+                dbc.Col([
+                    dbc.Label("异常标记", className="small mb-1 mt-2"),
+                    dbc.Checklist(
+                        options=[
+                            {"label": "仅含血块", "value": 'clots'},
+                            {"label": "仅止痛药无效", "value": 'painkiller_fail'}
+                        ],
+                        value=[],
+                        id='filter-anomaly-flags',
+                        switch=True,
+                        className="ms-2"
+                    )
+                ], xs=12, sm=6, md=3),
+                dbc.Col([
+                    dbc.Label(" "),
+                    html.Div([
+                        html.I(className="fas fa-info-circle text-info me-1"),
+                        html.Small("周期异常追踪模块已启用", className="text-info")
+                    ], className="mt-2")
+                ], xs=12, sm=6, md=3),
             ], className="g-2"),
         ], className="bg-light p-3 rounded mb-4", style={'border': '1px solid #e9ecef'})
     ]),
@@ -1309,6 +1742,54 @@ main_content = dbc.Col([
         dbc.Col([
             html.Div(id='prediction-card')
         ], xs=12, lg=4)
+    ], className="mb-4"),
+
+    dbc.Row([
+        dbc.Col([
+            html.Div(id='anomaly-risk-prediction-card')
+        ], xs=12, lg=6),
+        dbc.Col([
+            html.Div(id='anomaly-stats-card')
+        ], xs=12, lg=6)
+    ], className="mb-4"),
+
+    html.Hr(className="my-4"),
+    dbc.Row([
+        dbc.Col([
+            html.H5([
+                html.I(className="fas fa-exclamation-triangle text-danger me-2"),
+                "周期异常与就医建议追踪"
+            ], className="mb-3 text-center")
+        ], width=12)
+    ]),
+
+    dbc.Row([
+        dbc.Col([
+            html.H6([
+                html.I(className="fas fa-stream text-primary me-1"),
+                "周期异常事件时间线"
+            ], className="mb-3"),
+            html.Div(id='anomaly-timeline', className="bg-light p-3 rounded",
+                     style={'maxHeight': '420px', 'overflowY': 'auto'})
+        ], xs=12, lg=6),
+        dbc.Col([
+            html.H6([
+                html.I(className="fas fa-chart-line text-info me-1"),
+                "疼痛-出血量-情绪联动图"
+            ], className="mb-3"),
+            dcc.Graph(id='pain-bleeding-mood-chart')
+        ], xs=12, lg=6)
+    ], className="mb-4"),
+
+    dbc.Row([
+        dbc.Col([
+            html.H6([
+                html.I(className="fas fa-user-md text-danger me-1"),
+                "就医关注提醒列表"
+            ], className="mb-3"),
+            html.Div(id='medical-reminders-list', className="bg-light p-3 rounded",
+                     style={'maxHeight': '420px', 'overflowY': 'auto'})
+        ], width=12)
     ], className="mb-4"),
 
     html.Hr(className="my-4"),
@@ -1419,6 +1900,11 @@ def update_appetite_label(value):
     Output('exercise-sleep-mood-chart', 'figure'),
     Output('high-risk-triggers-chart', 'figure'),
     Output('phase-lifestyle-chart', 'figure'),
+    Output('pain-bleeding-mood-chart', 'figure'),
+    Output('anomaly-timeline', 'children'),
+    Output('anomaly-stats-card', 'children'),
+    Output('medical-reminders-list', 'children'),
+    Output('anomaly-risk-prediction-card', 'children'),
     Input('save-record-btn', 'n_clicks'),
     Input('filter-cycle-length', 'value'),
     Input('filter-season', 'value'),
@@ -1431,6 +1917,9 @@ def update_appetite_label(value):
     Input('filter-medication', 'value'),
     Input('filter-screen', 'value'),
     Input('filter-social', 'value'),
+    Input('filter-bleeding', 'value'),
+    Input('filter-pain', 'value'),
+    Input('filter-anomaly-flags', 'value'),
     State('record-date', 'date'),
     State('record-phase', 'value'),
     State('record-mood', 'value'),
@@ -1446,6 +1935,9 @@ def update_appetite_label(value):
     State('record-medication', 'value'),
     State('record-screen', 'value'),
     State('record-social', 'value'),
+    State('record-bleeding', 'value'),
+    State('record-pain', 'value'),
+    State('record-anomaly-flags', 'value'),
     prevent_initial_call=False
 )
 def update_dashboard(n_clicks, cycle_range, season, stress_filter,
@@ -1453,9 +1945,11 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
                      filter_caffeine, filter_exercise,
                      filter_alcohol, filter_medication,
                      filter_screen, filter_social,
+                     filter_bleeding, filter_pain, filter_anomaly_flags,
                      rec_date, rec_phase, rec_mood, rec_energy, rec_appetite, rec_sleep, rec_stress,
                      rec_symptoms, rec_interventions,
-                     rec_caffeine, rec_exercise, rec_alcohol, rec_medication, rec_screen, rec_social):
+                     rec_caffeine, rec_exercise, rec_alcohol, rec_medication, rec_screen, rec_social,
+                     rec_bleeding, rec_pain, rec_anomaly_flags):
     ctx = dash.callback_context
     triggered = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
 
@@ -1468,6 +1962,8 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
 
         date_obj = datetime.strptime(rec_date, '%Y-%m-%d')
         season_val = get_season(date_obj)
+
+        anomaly_flags = rec_anomaly_flags if rec_anomaly_flags else []
 
         record = {
             'date': rec_date,
@@ -1488,11 +1984,16 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
             'alcohol': rec_alcohol if rec_alcohol else '无',
             'medication': rec_medication if rec_medication else '无',
             'screen_hours': float(rec_screen) if rec_screen is not None else 0,
-            'social_intensity': rec_social if rec_social else '轻度'
+            'social_intensity': rec_social if rec_social else '轻度',
+            'bleeding_level': rec_bleeding if rec_bleeding else '无',
+            'pain_level': rec_pain if rec_pain else '无痛',
+            'period_prolonged': True in anomaly_flags if anomaly_flags else False,
+            'has_clots': 'clots' in anomaly_flags if anomaly_flags else False,
+            'painkiller_ineffective': 'painkiller_fail' in anomaly_flags if anomaly_flags else False
         }
 
         save_record(record)
-        status = dbc.Alert("记录保存成功！", color="success", dismissable=True, duration=3000)
+        status = dbc.Alert("记录保存成功！异常追踪数据已同步更新。", color="success", dismissable=True, duration=3000)
 
     df = get_data()
 
@@ -1534,6 +2035,17 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
     if filter_symptoms and len(filter_symptoms) > 0:
         symptoms_filter = filter_symptoms
 
+    bleeding_opts = None
+    if filter_bleeding and len(filter_bleeding) > 0:
+        bleeding_opts = filter_bleeding
+
+    pain_opts = None
+    if filter_pain and len(filter_pain) > 0:
+        pain_opts = filter_pain
+
+    has_clots_only = filter_anomaly_flags and 'clots' in filter_anomaly_flags
+    painkiller_fail_only = filter_anomaly_flags and 'painkiller_fail' in filter_anomaly_flags
+
     filtered_df = filter_data(
         df,
         cycle_length_range=cycle_range if cycle_range != [21, 35] else None,
@@ -1546,7 +2058,11 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
         alcohol_options=alcohol_opts,
         medication_options=medication_opts,
         screen_range=screen_range,
-        social_options=social_opts
+        social_options=social_opts,
+        bleeding_levels=bleeding_opts,
+        pain_levels=pain_opts,
+        has_clots_only=has_clots_only,
+        painkiller_ineffective_only=painkiller_fail_only
     )
 
     if len(filtered_df) < 2:
@@ -1572,13 +2088,26 @@ def update_dashboard(n_clicks, cycle_range, season, stress_filter,
     patterns = detect_patterns(filtered_df)
     symptom_analysis = get_symptom_analysis(filtered_df)
 
+    anomaly_result = detect_cycle_anomalies(df)
+    anomaly_stats = get_anomaly_statistics(anomaly_result)
+    medical_reminders = get_medical_reminders(anomaly_result, df)
+    next_cycle_risk = predict_next_cycle_anomaly_risk(anomaly_result, df)
+
+    pbm_df = get_pain_bleeding_mood_data(filtered_df)
+    pbm_fig = create_pain_bleeding_mood_chart(pbm_df)
+    anomaly_timeline = create_anomaly_timeline(anomaly_result)
+    anomaly_stats_card = create_anomaly_stats_card(anomaly_stats)
+    medical_list = create_medical_reminders_list(medical_reminders)
+    risk_pred_card = create_anomaly_risk_prediction_card(next_cycle_risk)
+
     calendar = create_risk_calendar(predictions)
-    pred_card = create_prediction_card(predictions)
+    pred_card = create_prediction_card(predictions, next_cycle_risk)
     pattern_card = create_patterns_card(patterns, symptom_analysis, lifestyle_analysis)
 
     return status, mood_fig, energy_fig, appetite_fig, calendar, pred_card, pattern_card, \
         symptom_freq_fig, symptom_phase_fig, intervention_fig, \
-        corr_fig, esm_fig, hrt_fig, pl_fig
+        corr_fig, esm_fig, hrt_fig, pl_fig, \
+        pbm_fig, anomaly_timeline, anomaly_stats_card, medical_list, risk_pred_card
 
 
 @callback(
@@ -1733,6 +2262,59 @@ def generate_summary_text(summary):
 排卵期: {summary['predictions']['next_ovulation']}
 经前期开始: {summary['predictions']['pms_start']}
 
+=== 异常周期汇总 ===
+"""
+    anomaly_stats = summary.get('anomaly_statistics', {})
+    anomaly_result = summary.get('anomaly_result', {})
+    medical_reminders = summary.get('medical_reminders', [])
+    next_cycle_risk = summary.get('next_cycle_anomaly_risk', {})
+
+    if anomaly_stats:
+        text += f"记录周期总数: {anomaly_stats.get('total_cycles', 0)} 个\n"
+        text += f"异常周期数: {anomaly_stats.get('abnormal_cycle_count', 0)} 个 ({anomaly_stats.get('abnormal_cycle_ratio', 0)}%)\n"
+        text += f"高风险周期数: {anomaly_stats.get('high_risk_count', 0)} 个 ({anomaly_stats.get('high_risk_ratio', 0)}%)\n"
+        text += f"平均周期长度: {anomaly_stats.get('avg_cycle_length', 0)} 天\n"
+        text += f"平均经期长度: {anomaly_stats.get('avg_period_length', 0)} 天\n"
+
+        type_dist = anomaly_stats.get('type_distribution', {})
+        if type_dist:
+            text += "\n异常类型分布:\n"
+            for t, c in sorted(type_dist.items(), key=lambda x: -x[1]):
+                text += f"  {t}: {c} 次\n"
+
+    risk_patterns = anomaly_result.get('risk_patterns', [])
+    if risk_patterns:
+        text += "\n风险模式识别:\n"
+        for p in risk_patterns[:5]:
+            text += f"  [{p.get('severity', '中')}风险] {p.get('date', '')} - {p.get('description', '')}\n"
+            if p.get('observation_window'):
+                text += f"    建议: {p['observation_window']}\n"
+
+    text += "\n=== 下周期异常风险预测 ===\n"
+    if next_cycle_risk:
+        text += f"整体风险等级: {next_cycle_risk.get('overall_risk', '低')} (评分 {next_cycle_risk.get('risk_score', 0)}/3.0)\n"
+        risk_factors = next_cycle_risk.get('risk_factors', [])
+        if risk_factors:
+            text += "风险触发因素:\n"
+            for rf in risk_factors:
+                text += f"  - {rf}\n"
+        text += f"\n建议观察窗口:\n{next_cycle_risk.get('observation_window', '暂无数据')}\n"
+        suggestions = next_cycle_risk.get('suggestions', [])
+        if suggestions:
+            text += "\n健康建议:\n"
+            for idx, s in enumerate(suggestions, 1):
+                text += f"  {idx}. {s}\n"
+
+    text += "\n=== 就医关注提醒 ===\n"
+    if medical_reminders:
+        for r in medical_reminders:
+            text += f"[{r.get('priority', '常规')}] {r.get('title', '')}\n"
+            text += f"  说明: {r.get('description', '')}\n"
+            text += f"  行动建议: {r.get('action', '')}\n\n"
+    else:
+        text += "暂无就医提醒\n"
+
+    text += """
 === 健康建议 ===
 1. 在经前期注意情绪调节，建议增加运动和社交活动，减少咖啡因和屏幕时间
 2. 排卵期精力充沛，适合安排重要工作和高强度运动
@@ -1740,6 +2322,8 @@ def generate_summary_text(summary):
 4. 保持规律作息，维持7-8小时睡眠有助于情绪稳定
 5. 针对高风险触发因素，在对应阶段提前调整生活方式
 6. 持续记录生活方式，系统识别更精准的个人专属规律
+7. 如出现连续异常周期或高风险提醒，建议及时就医咨询
+8. 记录出血量、疼痛等级、血块等信息有助于医生诊断
 """
     return text
 
@@ -1913,6 +2497,11 @@ def generate_report_text(df, summary):
             text += f"  - {w}\n"
 
     predictions = summary.get('predictions', {})
+    anomaly_stats = summary.get('anomaly_statistics', {})
+    anomaly_result = summary.get('anomaly_result', {})
+    medical_reminders = summary.get('medical_reminders', [])
+    next_cycle_risk = summary.get('next_cycle_anomaly_risk', {})
+
     text += f"""
 === 周期预测 ===
 平均周期长度: {predictions.get('avg_cycle_length', 'N/A')} 天
@@ -1926,6 +2515,79 @@ def generate_report_text(df, summary):
             text += f"  [{r['phase']}] {r['window']}: {r['warning']}\n"
 
     text += f"""
+=== 异常周期汇总分析 ===
+"""
+    if anomaly_stats:
+        text += f"记录周期总数: {anomaly_stats.get('total_cycles', 0)} 个\n"
+        text += f"异常周期数: {anomaly_stats.get('abnormal_cycle_count', 0)} 个\n"
+        text += f"异常周期占比: {anomaly_stats.get('abnormal_cycle_ratio', 0)}%\n"
+        text += f"高风险周期数: {anomaly_stats.get('high_risk_count', 0)} 个\n"
+        text += f"高风险周期占比: {anomaly_stats.get('high_risk_ratio', 0)}%\n"
+        text += f"正常周期数: {anomaly_stats.get('normal_cycle_count', 0)} 个\n"
+        text += f"平均周期长度: {anomaly_stats.get('avg_cycle_length', 0)} 天\n"
+        text += f"平均经期长度: {anomaly_stats.get('avg_period_length', 0)} 天\n"
+
+        type_dist = anomaly_stats.get('type_distribution', {})
+        if type_dist:
+            text += "\n异常事件类型分布:\n"
+            for t, c in sorted(type_dist.items(), key=lambda x: -x[1]):
+                text += f"  {t}: {c} 次\n"
+
+    cycles = anomaly_result.get('cycles', [])
+    if cycles:
+        text += "\n各周期异常详情:\n"
+        for idx, c in enumerate(cycles, 1):
+            start_date = c['start_date'].strftime('%Y-%m-%d') if hasattr(c['start_date'], 'strftime') else str(c['start_date'])
+            text += f"\n第{idx}周期 ({start_date}开始):\n"
+            text += f"  风险等级: {c.get('risk_level', '低')}\n"
+            text += f"  周期长度: {c.get('cycle_length', 'N/A')}天 | 经期长度: {c.get('period_length', 'N/A')}天\n"
+            text += f"  最高疼痛: {c.get('max_pain', 'N/A')} | 最大出血量: {c.get('max_bleeding', 'N/A')}\n"
+            text += f"  是否有血块: {'是' if c.get('has_clots') else '否'} | 止痛药无效天数: {c.get('painkiller_ineffective_days', 0)}\n"
+            text += f"  低情绪天数: {c.get('low_mood_days', 0)} | 高疼痛天数: {c.get('high_pain_days', 0)}\n"
+            text += f"  压力事件天数: {c.get('stress_days', 0)} | 失眠天数: {c.get('insomnia_days', 0)}\n"
+            anomalies = c.get('anomalies', [])
+            if anomalies:
+                text += "  异常事件:\n"
+                for a in anomalies:
+                    text += f"    - [{a.get('severity', '中')}] {a.get('type', '')}: {a.get('description', '')}\n"
+
+    risk_patterns = anomaly_result.get('risk_patterns', [])
+    if risk_patterns:
+        text += "\n=== 风险触发条件识别 ===\n"
+        for p in risk_patterns:
+            text += f"[{p.get('severity', '中')}风险] {p.get('type', '')}\n"
+            text += f"  发生时间: {p.get('date', '')}\n"
+            text += f"  详细描述: {p.get('description', '')}\n"
+            if p.get('observation_window'):
+                text += f"  建议观察: {p['observation_window']}\n"
+
+    text += "\n=== 下周期异常风险预测 ===\n"
+    if next_cycle_risk:
+        text += f"整体风险等级: {next_cycle_risk.get('overall_risk', '低')}\n"
+        text += f"风险评分: {next_cycle_risk.get('risk_score', 0)} / 3.0\n"
+        risk_factors = next_cycle_risk.get('risk_factors', [])
+        if risk_factors:
+            text += "风险触发因素:\n"
+            for rf in risk_factors:
+                text += f"  - {rf}\n"
+        text += f"\n建议观察窗口:\n{next_cycle_risk.get('observation_window', '暂无数据')}\n"
+        suggestions = next_cycle_risk.get('suggestions', [])
+        if suggestions:
+            text += "\n建议观察记录与健康建议:\n"
+            for idx, s in enumerate(suggestions, 1):
+                text += f"  {idx}. {s}\n"
+
+    text += "\n=== 就医关注提醒 ===\n"
+    if medical_reminders:
+        for r in medical_reminders:
+            text += f"\n[{r.get('priority', '常规')}优先级] {r.get('title', '')}\n"
+            text += f"  说明: {r.get('description', '')}\n"
+            text += f"  建议行动: {r.get('action', '')}\n"
+    else:
+        text += "暂无就医提醒，周期状况良好\n"
+
+    text += """
+
 === 健康建议 ===
 1. 在经前期（经期前7天）注意情绪调节，减少咖啡因摄入，避免饮酒，增加轻度社交
 2. 排卵期精力充沛，适合安排重要工作、学习和较大量的运动计划
@@ -1934,6 +2596,9 @@ def generate_report_text(df, summary):
 5. 针对高风险触发因素阶段，提前调整生活方式（如经前期限制咖啡因<2杯）
 6. 优先使用评估效果较好的干预方式，持续优化个人健康方案
 7. 持续记录生活方式数据（≥3个周期），规律识别将更加精准和个性化
+8. 记录出血量、疼痛等级、血块等信息有助于医生更准确地诊断
+9. 如出现连续2个以上高风险周期，或存在大量出血、剧烈疼痛等情况，请及时就医
+10. 建议每年进行一次常规妇科检查，携带本报告与医生充分沟通
 """
     return text
 
