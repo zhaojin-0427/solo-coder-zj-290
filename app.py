@@ -19,6 +19,61 @@ from data_manager import (
 app = dash.Dash(__name__, external_stylesheets=[dbc.themes.BOOTSTRAP])
 app.title = "个人月经周期与情绪波动关联分析台"
 
+app.index_string = '''
+<!DOCTYPE html>
+<html>
+    <head>
+        {%metas%}
+        <title>{%title%}</title>
+        {%favicon%}
+        {%css%}
+        <style>
+            .sidebar-col .form-label {
+                white-space: nowrap;
+            }
+            .sidebar-col .rc-slider-mark-text {
+                white-space: nowrap;
+            }
+            @media (max-width: 768px) {
+                .sidebar-col {
+                    min-height: auto !important;
+                }
+                .main-content-col h2 {
+                    font-size: 1.5rem;
+                }
+                .calendar-table td {
+                    padding: 4px !important;
+                    font-size: 0.8rem;
+                }
+                .calendar-table th {
+                    padding: 4px !important;
+                    font-size: 0.8rem;
+                }
+                .card-body {
+                    padding: 1rem !important;
+                }
+            }
+            @media (max-width: 576px) {
+                .main-content-col h2 {
+                    font-size: 1.2rem;
+                }
+                .calendar-table td div {
+                    font-size: 12px !important;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        {%app_entry%}
+        <footer>
+            {%config%}
+            {%scripts%}
+            {%renderer%}
+        </footer>
+    </body>
+</html>
+'''
+
 init_data()
 
 PHASE_COLORS = {
@@ -316,6 +371,10 @@ def create_prediction_card(predictions):
 
 
 def create_patterns_card(patterns):
+    pms_drop = f"{patterns['pms_mood_drop']} 分" if patterns['pms_mood_drop'] is not None else "暂无数据"
+    ovulation_boost = f"+{patterns['ovulation_energy_boost']} 级" if patterns['ovulation_energy_boost'] is not None else "暂无数据"
+    stress_impact = f"-{patterns['stress_impact']} 分" if patterns['stress_impact'] is not None else "暂无对比数据"
+
     card = dbc.Card([
         dbc.CardHeader(html.H5("个人规律识别", className="mb-0")),
         dbc.CardBody([
@@ -338,15 +397,15 @@ def create_patterns_card(patterns):
                 html.Hr(),
                 html.Div([
                     html.Strong("经前期情绪下降幅度:"),
-                    html.Span(f"{patterns['pms_mood_drop']} 分", className="ms-2 text-warning")
+                    html.Span(pms_drop, className="ms-2 text-warning")
                 ], className="mb-2"),
                 html.Div([
                     html.Strong("排卵期精力提升:"),
-                    html.Span(f"+{patterns['ovulation_energy_boost']} 级", className="ms-2 text-info")
+                    html.Span(ovulation_boost, className="ms-2 text-info")
                 ], className="mb-2"),
                 html.Div([
                     html.Strong("压力对情绪影响:"),
-                    html.Span(f"-{patterns['stress_impact']} 分", className="ms-2 text-danger")
+                    html.Span(stress_impact, className="ms-2 text-danger")
                 ])
             ])
         ])
@@ -448,7 +507,7 @@ sidebar = dbc.Col([
         ])
     ]),
     html.Div(id='save-status', className="mt-3")
-], width=3, className="bg-light p-4")
+], xs=12, md=4, lg=3, className="bg-light p-4 sidebar-col")
 
 
 main_content = dbc.Col([
@@ -467,7 +526,7 @@ main_content = dbc.Col([
                     marks={i: str(i) for i in range(21, 36, 2)},
                     tooltip={'placement': 'bottom', 'always_visible': True}
                 )
-            ], width=5),
+            ], xs=12, md=5),
             dbc.Col([
                 dbc.Label("季节筛选"),
                 dcc.Dropdown(
@@ -482,7 +541,7 @@ main_content = dbc.Col([
                     value='all',
                     clearable=False
                 )
-            ], width=3),
+            ], xs=6, md=3),
             dbc.Col([
                 dbc.Label("压力事件"),
                 dbc.Checklist(
@@ -494,7 +553,7 @@ main_content = dbc.Col([
                     switch=True,
                     className="mt-2"
                 )
-            ], width=3),
+            ], xs=6, md=2),
             dbc.Col([
                 dbc.Label(" "),
                 dbc.DropdownMenu(
@@ -508,7 +567,7 @@ main_content = dbc.Col([
                     toggle_style={"width": "100%"}
                 ),
                 dcc.Download(id="download-data")
-            ], width=1)
+            ], xs=12, md=2),
         ], className="mb-4 g-3")
     ]),
 
@@ -521,20 +580,20 @@ main_content = dbc.Col([
     dbc.Row([
         dbc.Col([
             dcc.Graph(id='energy-chart')
-        ], width=7),
+        ], xs=12, lg=7),
         dbc.Col([
             dcc.Graph(id='appetite-heatmap')
-        ], width=5)
+        ], xs=12, lg=5)
     ], className="mb-4"),
 
     dbc.Row([
         dbc.Col([
             html.H5("高危情绪预警日历", className="mb-3"),
             html.Div(id='risk-calendar')
-        ], width=8),
+        ], xs=12, lg=8),
         dbc.Col([
             html.Div(id='prediction-card')
-        ], width=4)
+        ], xs=12, lg=4)
     ], className="mb-4"),
 
     dbc.Row([
@@ -542,7 +601,7 @@ main_content = dbc.Col([
             html.Div(id='patterns-card')
         ], width=12)
     ])
-], width=9, className="p-4")
+], xs=12, md=8, lg=9, className="p-4 main-content-col")
 
 
 app.layout = dbc.Container([

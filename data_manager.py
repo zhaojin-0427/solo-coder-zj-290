@@ -179,24 +179,40 @@ def detect_patterns(df):
     phase_mood = df.groupby('phase')['mood_score'].mean().sort_values(ascending=False)
     patterns['mood_by_phase'] = phase_mood.to_dict()
 
-    patterns['lowest_mood_phase'] = phase_mood.idxmin()
-    patterns['highest_mood_phase'] = phase_mood.idxmax()
+    if len(phase_mood) > 0:
+        patterns['lowest_mood_phase'] = phase_mood.idxmin()
+        patterns['highest_mood_phase'] = phase_mood.idxmax()
+    else:
+        patterns['lowest_mood_phase'] = '暂无数据'
+        patterns['highest_mood_phase'] = '暂无数据'
 
     phase_energy = df.groupby('phase')['energy_level'].mean().sort_values(ascending=False)
     patterns['energy_by_phase'] = phase_energy.to_dict()
-    patterns['highest_energy_phase'] = phase_energy.idxmax()
+    if len(phase_energy) > 0:
+        patterns['highest_energy_phase'] = phase_energy.idxmax()
+    else:
+        patterns['highest_energy_phase'] = '暂无数据'
 
     pms_mood = df[df['phase'] == '经前期']['mood_score'].mean()
     overall_mood = df['mood_score'].mean()
-    patterns['pms_mood_drop'] = round(overall_mood - pms_mood, 2)
+    if pd.isna(pms_mood) or pd.isna(overall_mood):
+        patterns['pms_mood_drop'] = None
+    else:
+        patterns['pms_mood_drop'] = round(overall_mood - pms_mood, 2)
 
     ovulation_energy = df[df['phase'] == '排卵期']['energy_level'].mean()
     overall_energy = df['energy_level'].mean()
-    patterns['ovulation_energy_boost'] = round(ovulation_energy - overall_energy, 2)
+    if pd.isna(ovulation_energy) or pd.isna(overall_energy):
+        patterns['ovulation_energy_boost'] = None
+    else:
+        patterns['ovulation_energy_boost'] = round(ovulation_energy - overall_energy, 2)
 
     stress_mood = df[df['stress_event'] == True]['mood_score'].mean()
     no_stress_mood = df[df['stress_event'] == False]['mood_score'].mean()
-    patterns['stress_impact'] = round(no_stress_mood - stress_mood, 2)
+    if pd.isna(stress_mood) or pd.isna(no_stress_mood):
+        patterns['stress_impact'] = None
+    else:
+        patterns['stress_impact'] = round(no_stress_mood - stress_mood, 2)
 
     return patterns
 
